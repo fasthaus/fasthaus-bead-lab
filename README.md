@@ -20,6 +20,11 @@
 
 The start/end code, filament-change sequences and `.gcode.3mf` structure come from real Bambu Studio 02.08 exports for these printers.
 
+## Sample motifs
+Eight UAE pixel motifs come built in: Palm, Camel, Dallah, Falcon, Wind tower, Sun, Dhow and Sadu band. Each is 15 beads tall or less and uses the default palette: Sand (wall), Sadu red, Palm green and Dallah gold.
+
+![UAE motifs](assets/uae-motifs.png)
+
 ## Use it
 Open the site and pick a sample or upload an image. Choose your printer, nozzle and material, check the 3D preview and the checks panel, then click **Export**.
 
@@ -28,6 +33,7 @@ Settings, presets and any pasted start code are saved only in your own browser.
 ## Files
 - `index.html`: the whole app (three.js is loaded from cdnjs and jsDelivr)
 - `templates.json`: printer profiles taken from Bambu Studio exports
+- `assets/`: Fasthaus logo, logomark and the motif preview sheet
 
 ---
 Made for [Fasthaus](https://www.fasthaus.ae).
