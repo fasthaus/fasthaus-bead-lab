@@ -9,7 +9,7 @@
 - **Model:** use the built-in cup generator, or import an STL shell (cups, vases, lamp shades).
 - **Wall:** a woven wave texture with a ribbed bottom band and a smooth rim band.
 - **Beads:** set size, spacing, pause after each bead, and an anti-tail lift. A calibration cup prints a grid of bead sizes and pause times so you can choose settings.
-- **Colour:** beads in the wall filament, or real AMS changes for multi-colour beads. Colour bands change the wall colour at set heights.
+- **Colour:** beads in the wall filament, or real AMS changes for multi-colour beads. Bead colours are read from the uploaded image (up to 3) and fill slots 2–4 automatically; a colour that matches the wall prints with slot 1. Each sample motif loads its own palette. Colour bands change the wall colour at set heights.
 - **Export:** a Bambu `.gcode.3mf` that opens straight into Preview in Bambu Studio, or plain `.gcode`.
 
 ## Supported printers

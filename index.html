@@ -115,6 +115,7 @@ table.cal td,table.cal th{border:1px solid var(--line);padding:2px 6px;text-alig
       <div class="thumbs"><canvas id="srcThumb" width="160" height="160"></canvas><canvas id="patThumb" width="160" height="160"></canvas></div>
       <div class="seg" id="convMode"><button data-v="pixel" aria-pressed="true">Pixel art</button><button data-v="photo" aria-pressed="false">Photo / logo</button></div>
       <div id="convFields"></div>
+      <p class="hint" id="convColours" aria-live="polite"></p>
       <div class="seg"><button class="btn small" id="autoGrid" type="button">Auto-detect grid</button></div>
     </div>
     <p class="hint" id="patInfo"></p>
@@ -794,14 +795,54 @@ M84
 
   // ---------- image → pixel pattern ----------
   // img: {width,height,data:Uint8ClampedArray RGBA}; opts {cols, colors(1..4), threshold(0..255), dither, invert, bgMode:'light'|'dark'|'alpha'}
+
+  // pick up to maxK distinct bead colours from a list of [r,g,b]; near-duplicates (anti-aliasing, JPEG noise) are merged
+  function pickColours(cols, maxK) {
+    if (!cols.length) return { centers: [], asg: new Uint8Array(0), found: 0 };
+    const b = new Map();
+    for (const c of cols) { const k = (c[0] >> 3) + ',' + (c[1] >> 3) + ',' + (c[2] >> 3); const e = b.get(k); if (e) { e[0] += c[0]; e[1] += c[1]; e[2] += c[2]; e[3]++; } else b.set(k, [c[0], c[1], c[2], 1]); }
+    const buckets = [...b.values()].map(e => [e[0] / e[3], e[1] / e[3], e[2] / e[3], e[3]]).sort((x, y) => y[3] - x[3]);
+    const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+    const minShare = Math.max(1, cols.length * 0.02), groups = [];
+    for (const bk of buckets) {
+      let g = groups.find(g => d2(g, bk) < 52 * 52);
+      if (g) { const n = g[3] + bk[3]; for (let i = 0; i < 3; i++) g[i] = (g[i] * g[3] + bk[i] * bk[3]) / n; g[3] = n; }
+      else groups.push(bk.slice());
+    }
+    const real = groups.filter(g => g[3] >= minShare).sort((x, y) => y[3] - x[3]);
+    let centers = (real.length ? real : groups).slice(0, maxK).map(g => g.slice(0, 3));
+    const asg = new Uint8Array(cols.length);
+    for (let it = 0; it < 6; it++) {
+      const acc = centers.map(() => [0, 0, 0, 0]);
+      cols.forEach((c, i) => { let best = 0, bd = Infinity; centers.forEach((q, ci) => { const d = d2(c, q); if (d < bd) { bd = d; best = ci; } }); asg[i] = best; const a = acc[best]; a[0] += c[0]; a[1] += c[1]; a[2] += c[2]; a[3]++; });
+      centers = centers.map((q, ci) => acc[ci][3] ? [acc[ci][0] / acc[ci][3], acc[ci][1] / acc[ci][3], acc[ci][2] / acc[ci][3]] : q);
+    }
+    // order by how many beads use each colour
+    const cnt = centers.map((_, ci) => asg.reduce((s, v) => s + (v === ci), 0));
+    const order = centers.map((_, i) => i).sort((a, b2) => cnt[b2] - cnt[a]), rank = new Uint8Array(order.length); order.forEach((o, i) => rank[o] = i);
+    for (let i = 0; i < asg.length; i++) asg[i] = rank[asg[i]];
+    return { centers: order.map(o => centers[o]), asg, found: real.length || groups.length };
+  }
+  const toHex = c => '#' + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+
+  // most common colour around the image edge = background
+  function borderColour(img) {
+    const { width: w, height: h, data: d } = img, m = new Map();
+    const add = (x, y) => { const o = (y * w + x) * 4; if (d[o + 3] < 128) return; const k = (d[o] >> 4) + ',' + (d[o + 1] >> 4) + ',' + (d[o + 2] >> 4); const e = m.get(k) || [0, 0, 0, 0]; e[0] += d[o]; e[1] += d[o + 1]; e[2] += d[o + 2]; e[3]++; m.set(k, e); };
+    for (let x = 0; x < w; x++) { add(x, 0); add(x, h - 1); }
+    for (let y = 0; y < h; y++) { add(0, y); add(w - 1, y); }
+    const best = [...m.values()].sort((a, b) => b[3] - a[3])[0];
+    return best ? [best[0] / best[3], best[1] / best[3], best[2] / best[3]] : [255, 255, 255];
+  }
   function imageToPattern(img, opts) {
     const cols = Math.max(2, opts.cols | 0);
     const rows = Math.max(2, Math.round(cols * img.height / img.width * (opts.aspect || 1)));
     // area-average downsample
     const px = new Float32Array(cols * rows * 4);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const xa = Math.floor(i * img.width / cols), xb = Math.max(xa + 1, Math.floor((i + 1) * img.width / cols));
-      const ya = Math.floor(j * img.height / rows), yb = Math.max(ya + 1, Math.floor((j + 1) * img.height / rows));
+      let xa = Math.floor(i * img.width / cols), xb = Math.max(xa + 1, Math.floor((i + 1) * img.width / cols));
+      let ya = Math.floor(j * img.height / rows), yb = Math.max(ya + 1, Math.floor((j + 1) * img.height / rows));
+      if (opts.inner) { const sx = (xb - xa) * 0.25 | 0, sy = (yb - ya) * 0.25 | 0; xa += sx; xb -= sx; ya += sy; yb -= sy; } // pixel art: read the middle of each cell, not the grid lines
       let r = 0, g = 0, b = 0, a = 0, n = 0;
       for (let y = ya; y < yb; y += Math.max(1, ((yb - ya) / 6) | 0)) for (let x = xa; x < xb; x += Math.max(1, ((xb - xa) / 6) | 0)) {
         const o = (y * img.width + x) * 4; r += img.data[o]; g += img.data[o + 1]; b += img.data[o + 2]; a += img.data[o + 3]; n++;
@@ -820,6 +861,10 @@ M84
       if (opts.invert) v = 255 - v;
       fgVal[k] = v;
     }
+    if (opts.colors === 'auto' && opts.bgMode !== 'alpha') { // pixel art: bead = differs from the background colour (so light colours like gold or sand count too)
+      const bgc = borderColour(img), cut = (255 - opts.threshold) * 0.35;
+      for (let k = 0; k < cols * rows; k++) { const o = k * 4; let v = Math.sqrt((px[o] - bgc[0]) ** 2 + (px[o + 1] - bgc[1]) ** 2 + (px[o + 2] - bgc[2]) ** 2) >= cut ? 255 : 0; if (opts.invert) v = 255 - v; fgVal[k] = v; }
+    }
     const thr = 255 - opts.threshold;
     if (opts.dither) {
       const e = Float32Array.from(fgVal);
@@ -830,52 +875,33 @@ M84
         if (j + 1 < rows) { if (i > 0) e[k + cols - 1] += err * 3 / 16; e[k + cols] += err * 5 / 16; if (i + 1 < cols) e[k + cols + 1] += err / 16; }
       }
     } else for (let k = 0; k < cols * rows; k++) data[k] = fgVal[k] >= thr ? 1 : 0;
-    // colour split among foreground (k-means on RGB)
-    const K = Math.max(1, Math.min(3, (opts.colors | 0) || 1));
-    let centers = [];
-    if (K > 1) {
-      const fg = []; for (let k = 0; k < cols * rows; k++) if (data[k]) fg.push(k);
-      if (fg.length) {
-        // init: spread by luminance
-        const sorted = fg.slice().sort((a, b) => lum(a * 4) - lum(b * 4));
-        for (let c = 0; c < K; c++) { const o = sorted[Math.floor((c + 0.5) / K * sorted.length)] * 4; centers.push([px[o], px[o + 1], px[o + 2]]); }
-        const asg = new Uint8Array(cols * rows);
-        for (let it = 0; it < 12; it++) {
-          const acc = centers.map(() => [0, 0, 0, 0]);
-          for (const k of fg) {
-            const o = k * 4; let best = 0, bd = Infinity;
-            centers.forEach((c, ci) => { const d = (px[o] - c[0]) ** 2 + (px[o + 1] - c[1]) ** 2 + (px[o + 2] - c[2]) ** 2; if (d < bd) { bd = d; best = ci; } });
-            asg[k] = best; acc[best][0] += px[o]; acc[best][1] += px[o + 1]; acc[best][2] += px[o + 2]; acc[best][3]++;
-          }
-          centers = centers.map((c, ci) => acc[ci][3] ? [acc[ci][0] / acc[ci][3], acc[ci][1] / acc[ci][3], acc[ci][2] / acc[ci][3]] : c);
-        }
-        for (const k of fg) data[k] = 2 + asg[k]; // slots 2..4
-      }
-    } else for (let k = 0; k < cols * rows; k++) if (data[k]) data[k] = opts.slot || 2;
-    return { cols, rows, data, centers: centers.map(c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')) };
+    // colour split among foreground
+    const fg = []; for (let k = 0; k < cols * rows; k++) if (data[k]) fg.push(k);
+    const rgb = fg.map(k => [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]]);
+    let centers = [], found = 0;
+    if (opts.colors === 'auto') { // pixel art: keep the colours it has
+      const r = pickColours(rgb, 3); centers = r.centers; found = r.found; fg.forEach((k, i) => data[k] = 2 + r.asg[i]);
+    } else {
+      const K = Math.max(1, Math.min(3, (opts.colors | 0) || 1));
+      if (K > 1 && fg.length) { // photos/logos: up to K distinct colours (fewer if the image has fewer)
+        const r = pickColours(rgb, K); centers = r.centers; fg.forEach((k, i) => data[k] = 2 + r.asg[i]);
+      } else if (fg.length) { const m = [0, 1, 2].map(i => rgb.reduce((s, c) => s + c[i], 0) / rgb.length); centers = [m]; for (const k of fg) data[k] = 2; }
+      found = centers.length;
+    }
+    return { cols, rows, data, centers: centers.map(toHex), found };
   }
 
   // pixel art: each pixel = bead; background = most common corner colour or transparent
   function pixelArtToPattern(img, opts = {}) {
     const { width: cols, height: rows, data: d } = img;
-    const key = o => d[o + 3] < 128 ? 'T' : (d[o] >> 4) + ',' + (d[o + 1] >> 4) + ',' + (d[o + 2] >> 4);
-    const corners = [0, (cols - 1) * 4, ((rows - 1) * cols) * 4, ((rows * cols) - 1) * 4].map(key);
-    const bg = corners.sort((a, b) => corners.filter(x => x === b).length - corners.filter(x => x === a).length)[0];
-    const counts = new Map();
-    for (let k = 0; k < cols * rows; k++) { const kk = key(k * 4); if (kk !== bg) counts.set(kk, (counts.get(kk) || 0) + 1); }
-    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
-    const data = new Uint8Array(cols * rows); const centers = [];
-    top.forEach(t => { const [r, g, b] = t.split(',').map(v => (+v << 4) + 8); centers.push('#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')); });
-    for (let k = 0; k < cols * rows; k++) {
-      const kk = key(k * 4); if (kk === bg) continue;
-      let idx = top.indexOf(kk);
-      if (idx < 0) { // nearest of top colours
-        const o = k * 4; let bd = Infinity;
-        top.forEach((t, ti) => { const [r, g, b] = t.split(',').map(v => (+v << 4) + 8); const dd = (d[o] - r) ** 2 + (d[o + 1] - g) ** 2 + (d[o + 2] - b) ** 2; if (dd < bd) { bd = dd; idx = ti; } });
-      }
-      data[k] = opts.single ? 2 : 2 + Math.max(0, idx);
-    }
-    return { cols, rows, data, centers };
+    let hasAlpha = false; for (let o = 3; o < d.length; o += 4) if (d[o] < 128) { hasAlpha = true; break; }
+    const bgc = hasAlpha ? null : borderColour(img);
+    const isBg = o => hasAlpha ? d[o + 3] < 128 : Math.abs(d[o] - bgc[0]) + Math.abs(d[o + 1] - bgc[1]) + Math.abs(d[o + 2] - bgc[2]) < 30;
+    const fg = []; for (let k = 0; k < cols * rows; k++) if (!isBg(k * 4)) fg.push(k);
+    const r = pickColours(fg.map(k => [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]]), 3);
+    const data = new Uint8Array(cols * rows);
+    fg.forEach((k, i) => data[k] = opts.single ? 2 : 2 + r.asg[i]);
+    return { cols, rows, data, centers: r.centers.map(toHex), found: r.found };
   }
 
   function fromRows(rowsTxt, map) { // rows of chars → pattern
@@ -1059,7 +1085,19 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const toast = (m, ms = 3200) => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); };
 const store = { get(k, d) { try { const v = localStorage.getItem('fbl:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('fbl:' + k, JSON.stringify(v)); } catch (e) {} } };
 
+
+// ---------- colour names ----------
+const COLOUR_NAMES = [['Black','#1b1b1b'],['Charcoal','#3d3d3d'],['Grey','#8a8a8a'],['Silver','#c4c4c4'],['White','#f7f7f7'],['Sand','#e8dcc4'],['Beige','#d6bf96'],['Brown','#6e4526'],['Terracotta','#b5562f'],['Red','#c62828'],['Dark red','#7f1d1d'],['Orange','#f37923'],['Yellow','#f6d33c'],['Gold','#c08a2e'],['Olive','#6b6b2a'],['Lime','#9ccc3a'],['Green','#2e9a46'],['Dark green','#2f5d36'],['Teal','#1f8a86'],['Cyan','#36b6d8'],['Sky blue','#7fb6e6'],['Blue','#2f5fc4'],['Navy','#1d2b5a'],['Purple','#6a3fa0'],['Lilac','#b49ad8'],['Pink','#f08cb4'],['Magenta','#c2185b']];
+function colourName(hex) {
+  const h = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)), c = h(hex);
+  let best = 'Colour', bd = Infinity;
+  for (const [n, v] of COLOUR_NAMES) { const q = h(v), rm = (c[0] + q[0]) / 2, d = (2 + rm / 256) * (c[0] - q[0]) ** 2 + 4 * (c[1] - q[1]) ** 2 + (2 + (255 - rm) / 256) * (c[2] - q[2]) ** 2; if (d < bd) { bd = d; best = n; } }
+  return best;
+}
+
 // ---------- samples ----------
+const clone = o => JSON.parse(JSON.stringify(o));
+const UAE_SLOTS = [{ name: 'Sand', hex: '#E8DCC4' }, { name: 'Sadu red', hex: '#A8322D' }, { name: 'Palm green', hex: '#2F6B3B' }, { name: 'Dallah gold', hex: '#C08A2E' }];
 const SAMPLES = {
   Palm: { rows: ["gg...........gg", "ggg.........ggg", ".gggg.....gggg.", "...ggg...ggg...", ".....gg.gg.....", "ggggggg.ggggggg", ".....gg.gg.....", "...ggg.y.ggg...", ".gggg.yyy.gggg.", "ggg....y....ggg", "...............", ".......y.......", "......yyy......", ".......y.......", "......yyy......"], map: { g: 3, y: 4 } },
   Camel: { rows: ["...............yy.", "..............yyyy", "......yy......yy..", ".....yyyy....yy...", "....yyyyyy..yy....", "...yyyyyyyyyyy....", "..yyyyyyyyyyy.....", ".yyyyyyyyyyy......", "yyyyyyyyyyyy......", "y.y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", ".yy.yy..yy.yy....."], map: { y: 4 } },
@@ -1080,12 +1118,12 @@ const DEF = {
   place: { pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0 },
   bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, calibration: false, calib: { dMin: 1.8, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
-  colour: { beadMode: 'single', slots: [{ name: 'Sand', hex: '#E8DCC4' }, { name: 'Sadu red', hex: '#A8322D' }, { name: 'Palm green', hex: '#2F6B3B' }, { name: 'Dallah gold', hex: '#C08A2E' }], bands: [] },
+  colour: { beadMode: 'single', slots: clone(UAE_SLOTS), bands: [] },
   print: { printer: 'p2s', format: '3mf', nozzle: 0.4, layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, flow: 1, bottomLayers: 4, wallSpeed: 25, firstSpeed: 15, travelSpeed: 150, minLayerTime: 8, purgeG: 0.5, flushVol: 450, swapSec: 45 },
   material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
 };
-const clone = o => JSON.parse(JSON.stringify(o));
 let S = Object.assign(clone(DEF), store.get('state', {}));
+if (S.colour && S.colour.slots && S.colour.slots.map(s => s.name).join() === 'Cream,Raspberry,Leaf,Blue') S.colour.slots = clone(UAE_SLOTS); // old default palette → UAE palette
 for (const k of Object.keys(DEF)) if (typeof DEF[k] === 'object' && !Array.isArray(DEF[k])) S[k] = Object.assign(clone(DEF[k]), S[k] || {});
 let gcodeStore = store.get('gcode', {});
 let stlTris = null, stlShapeCache = null, lastResult = null;
@@ -1250,7 +1288,7 @@ const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $(
 
 // samples
 $('samples').innerHTML = Object.keys(SAMPLES).map(k => `<button data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('');
-$('samples').querySelectorAll('button').forEach(b => b.onclick = () => { pushUndo(); S.pattern = toPat(SAMPLES[b.dataset.k]); $('convBox').hidden = true; $('jobName').value = b.dataset.k.toLowerCase().replace(/\s+/g, '-') + '-cup'; changed(); drawEditor(); });
+$('samples').querySelectorAll('button').forEach(b => b.onclick = () => { pushUndo(); S.pattern = toPat(SAMPLES[b.dataset.k]); S.colour.slots = clone(SAMPLES[b.dataset.k].slots || UAE_SLOTS); renderSlots(); $('convBox').hidden = true; $('jobName').value = b.dataset.k.toLowerCase().replace(/\s+/g, '-') + '-cup'; changed(); drawEditor(); });
 
 // colour slots
 function renderSlots() {
@@ -1308,9 +1346,16 @@ function runConvert() {
   const img = cropImage(srcImg);
   let p;
   if (convMode === 'pixel' && img.width <= 200 && img.height <= 200 && !srcImg.scaled) p = E.pixelArtToPattern(img);
-  else p = E.imageToPattern(img, { aspect: conv.rowsFixed && srcImg.scaled && convMode === 'pixel' ? (conv.rowsFixed / conv.cols) / (img.height / img.width) : 1, cols: conv.cols, colors: convMode === 'photo' ? conv.colors : 1, threshold: conv.threshold, dither: convMode === 'photo' && conv.dither, invert: conv.invert, bgMode: conv.bg, slot: 2 });
-  if (p.centers && p.centers.length && convMode === 'photo' && conv.colors > 1) p.centers.forEach((c, i) => { if (S.colour.slots[i + 1]) S.colour.slots[i + 1].hex = c; });
-  if (convMode === 'pixel' || conv.colors === 1) p.data = p.data.map(v => v ? (S.lastConvSlot || 2) : 0);
+  else p = E.imageToPattern(img, { aspect: conv.rowsFixed && srcImg.scaled && convMode === 'pixel' ? (conv.rowsFixed / conv.cols) / (img.height / img.width) : 1, cols: conv.cols, colors: convMode === 'photo' ? conv.colors : 'auto', inner: convMode === 'pixel', threshold: conv.threshold, dither: convMode === 'photo' && conv.dither, invert: conv.invert, bgMode: conv.bg, slot: 2 });
+  // bead colours from the image go into slots 2–4; a colour that matches the wall filament (slot 1) prints with the wall
+  const rgbOf = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)), wall = rgbOf(S.colour.slots[0].hex);
+  const cs = p.centers || [], target = []; let next = 2, onWall = 0;
+  cs.forEach((c, i) => { const q = rgbOf(c); if (Math.hypot(q[0] - wall[0], q[1] - wall[1], q[2] - wall[2]) < 30) { target[i] = 1; onWall++; } else { target[i] = next; S.colour.slots[next - 1] = { name: colourName(c), hex: c }; next++; } });
+  p.data = Array.from(p.data, v => v ? target[v - 2] : 0);
+  const nc = next - 2;
+  $('convColours').textContent = !cs.length ? '' : (p.found > cs.length ? `${p.found} colours found; merged to the closest ${cs.length}` : `${cs.length} colour${cs.length > 1 ? 's' : ''} found`) +
+    (nc ? ` → slot${nc > 1 ? 's 2–' + (nc + 1) : ' 2'}` : '') + (onWall ? `${nc ? ', ' : ' → '}one matches the wall and prints with slot 1` : '') +
+    (nc + (onWall ? 1 : 0) > 1 && S.colour.beadMode !== 'ams' ? '. Turn on Multi-colour (AMS) in 6 · Colour to print them.' : '.');
   S.pattern = { cols: p.cols, rows: p.rows, data: Array.from(p.data) };
   drawThumb($('patThumb'), S.pattern); renderSlots(); drawEditor(); changed();
 }
