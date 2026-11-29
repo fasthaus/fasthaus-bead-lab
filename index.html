@@ -1,0 +1,1691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fasthaus Bead Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+/* VOICE: a maker's workbench tool — calm, exact, ready to print.
+   IDEA: a filament spool label + slicer: the printed object is the hero.
+   PICTURE: the live 3D cup with its woven wall and beads fills the stage.
+   COLOUR and TYPE: white ground, graphite ink, raspberry accent (bead red); Manrope.
+   LAYOUT: settings rail left, stage right with tabs (3D / pattern editor), checks under the stage. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#121416);--ink:light-dark(#15171a,#eceef0);--mute:light-dark(#5c636b,#9aa3ac);
+--line:light-dark(#e3e6e9,#2a2e33);--panel:light-dark(#f6f7f8,#1a1d20);--stage:light-dark(#eceef1,#0d0f11);
+--acc:#d81b60;--acc-ink:#fff;--ok:light-dark(#1d7f4e,#4cc38a);--warn:light-dark(#9a6300,#f0b14a);--bad:light-dark(#b3261e,#ff7b72)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:12px max(2vw,14px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand b{font-size:20px;font-weight:800;letter-spacing:-.01em}
+.brand span{color:var(--mute);font-size:13px}
+.beta{border:1px solid var(--warn);color:var(--warn)!important;border-radius:999px;padding:2px 9px;font-weight:600}
+.dot{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff8fb3,var(--acc) 55%,#7d0f38);box-shadow:0 2px 4px #0003}
+.stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute)}
+.stats b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+.btn{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+.btn:hover{border-color:var(--mute)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.small{min-height:34px;padding:5px 10px;font-size:13px}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);height:calc(100vh - 66px);min-height:560px}
+aside{overflow-y:auto;border-right:1px solid var(--line);padding:8px 14px 40px}
+details{border-bottom:1px solid var(--line);padding:4px 0}
+summary{cursor:pointer;font-weight:700;padding:10px 2px;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::after{content:'+';color:var(--mute);font-weight:500}
+details[open]>summary::after{content:'–'}
+.hint{color:var(--mute);font-size:13px;margin:2px 0 10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:8px;align-items:center;margin:6px 0}
+.row label{font-size:13.5px}
+.row .ctl{display:flex;gap:6px;align-items:center}
+.row input[type=range]{width:100%;accent-color:var(--acc)}
+.num{width:72px;flex:none;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+.full{grid-column:1/-1}
+select,.txt{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:15px}
+textarea{width:100%;min-height:120px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font:12px/1.4 ui-monospace,Menlo,monospace}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.seg button{min-height:36px;padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:13.5px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chk{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:13.5px}
+.chk input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.slot{display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:10px}
+.slot input[type=color]{width:34px;height:34px;border:0;padding:0;background:none;border-radius:8px}
+.slot input[type=text]{width:100%;border:0;background:none;font-size:13.5px}
+.slot small{color:var(--mute);font-size:12px}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+.tabs{display:flex;gap:4px;padding:8px 12px 0;border-bottom:1px solid var(--line);background:var(--bg)}
+.tabs button{border:0;background:none;padding:10px 14px;cursor:pointer;font-weight:700;color:var(--mute);border-bottom:2px solid transparent;min-height:44px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.view{position:relative;background:var(--stage);min-height:0;overflow:hidden}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+.badge{position:absolute;left:12px;top:12px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600}
+.busy{position:absolute;right:12px;top:12px;font-size:13px;color:var(--mute);background:var(--bg);border-radius:999px;padding:5px 12px;border:1px solid var(--line);display:none}
+.legend{position:absolute;left:12px;bottom:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px;max-width:min(360px,80%)}
+#editorPane{display:none;padding:14px;overflow:auto;background:var(--stage)}
+.etools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.swatch{width:36px;height:36px;border-radius:50%;border:2px solid var(--line);cursor:pointer;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;text-shadow:0 1px 2px #0008}
+.swatch[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+.swatch.erase{background:repeating-linear-gradient(45deg,#ddd 0 5px,#fff 5px 10px);color:#333;text-shadow:none}
+#grid{background:var(--bg);border-radius:8px;touch-action:none;cursor:crosshair;max-width:100%;box-shadow:0 1px 3px #0002}
+.checks{border-top:1px solid var(--line);padding:10px 14px;max-height:180px;overflow:auto;font-size:13.5px;background:var(--bg)}
+.checks li{margin:3px 0;padding-left:4px}
+.checks ul{margin:0;padding-left:18px}
+code{font:12px ui-monospace,Menlo,monospace;background:var(--panel);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+.lv-bad{color:var(--bad)}.lv-warn{color:var(--warn)}.lv-ok{color:var(--ok)}.lv-info{color:var(--mute)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;display:none;z-index:9;max-width:90vw}
+.plist{list-style:none;padding:0;margin:6px 0}
+.plist li{display:flex;gap:6px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line)}
+.plist li span{flex:1;font-size:13.5px}
+table.cal{border-collapse:collapse;font-size:12.5px;margin-top:4px}
+table.cal td,table.cal th{border:1px solid var(--line);padding:2px 6px;text-align:right}
+.dropz{border:1.5px dashed var(--line);border-radius:10px;padding:12px;text-align:center;color:var(--mute);font-size:13px;margin:6px 0}
+.dropz.over{border-color:var(--acc);color:var(--ink)}
+.thumbs{display:flex;gap:8px;align-items:center;margin:8px 0}
+.thumbs canvas{border:1px solid var(--line);border-radius:6px;background:#fff;image-rendering:pixelated;max-width:48%}
+@media(max-width:600px){.brand span{display:none}}
+@media(max-width:860px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;order:2;overflow:visible}.stage{order:1;height:72vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="dot" aria-hidden="true"></div><b>Fasthaus Bead Lab</b><span class="beta" title="Exports have been checked against real Bambu Studio files but not yet printed. Print the calibration cup first.">Beta · not yet print-tested</span></div>
+  <div class="stats" id="stats"></div>
+  <input class="txt" id="jobName" style="width:180px" aria-label="Job name" value="snowflake-cup">
+  <button class="btn primary" id="exportBtn">Export</button>
+</header>
+<main>
+<aside id="rail">
+  <details open id="secPattern"><summary>1 · Pattern</summary>
+    <p class="hint">Each pixel becomes one bead. Upload pixel art, or any image to convert.</p>
+    <div class="seg" id="samples"></div>
+    <div class="dropz" id="dropImg">Drop an image here or <button class="btn small" id="pickImg">Choose image</button><input type="file" id="fileImg" accept="image/*" hidden></div>
+    <div id="convBox" hidden>
+      <div class="thumbs"><canvas id="srcThumb" width="160" height="160"></canvas><canvas id="patThumb" width="160" height="160"></canvas></div>
+      <div class="seg" id="convMode"><button data-v="pixel" aria-pressed="true">Pixel art</button><button data-v="photo" aria-pressed="false">Photo / logo</button></div>
+      <div id="convFields"></div>
+      <div class="seg"><button class="btn small" id="autoGrid" type="button">Auto-detect grid</button></div>
+    </div>
+    <p class="hint" id="patInfo"></p>
+    <button class="btn small" id="openEditor">Edit pixels</button>
+  </details>
+  <details open><summary>2 · Model</summary>
+    <div class="seg" id="modelSrc"><button data-v="cup" aria-pressed="true">Cup generator</button><button data-v="stl" aria-pressed="false">Import STL</button></div>
+    <div id="cupFields"></div>
+    <div id="stlBox" hidden>
+      <div class="dropz" id="dropStl">Drop an STL or <button class="btn small" id="pickStl">Choose STL</button><input type="file" id="fileStl" accept=".stl" hidden></div>
+      <p class="hint" id="stlInfo">Best for shells that are one outline around the centre at every height: cups, vases, shades, bases.</p>
+      <div id="stlFields"></div>
+    </div>
+  </details>
+  <details open><summary>3 · Placement</summary><div id="placeFields"></div></details>
+  <details><summary>4 · Wall texture</summary><p class="hint">One wavy wall line per layer. Shifting the wave each layer makes the knit.</p><div id="wallFields"></div></details>
+  <details><summary>5 · Beads</summary><div id="beadFields"></div>
+    <label class="chk"><input type="checkbox" id="calibChk"> Calibration cup (print once per printer + material)</label>
+    <div id="calibBox" hidden><div id="calibFields"></div><div id="calibTable"></div></div>
+  </details>
+  <details><summary>6 · Colour</summary>
+    <p class="hint">Slot 1 is the wall filament.</p>
+    <div class="seg" id="beadMode"><button data-v="single" aria-pressed="true">Beads in wall filament</button><button data-v="ams" aria-pressed="false">Multi-colour (AMS)</button></div>
+    <p class="hint" id="beadModeHint"></p>
+    <div class="slots" id="slots"></div>
+    <p class="hint"><b>Colour bands</b> — change the wall filament from a height upward. An AMS change in multi-colour mode, a pause for a manual swap otherwise.</p>
+    <div id="bands"></div><button class="btn small" id="addBand">Add band</button>
+  </details>
+  <details><summary>7 · Printer &amp; material</summary>
+    <div class="row"><label for="printerSel">Printer</label><select id="printerSel"></select></div>
+    <div class="row"><label for="fmtSel">Export as</label><select id="fmtSel"><option value="3mf">Bambu .gcode.3mf (in a .zip)</option><option value="gcode">Plain .gcode (in a .zip)</option></select></div>
+    <p class="hint" id="fmtHint"></p>
+    <div class="row"><label for="nozzleSel">Nozzle</label><select id="nozzleSel"></select></div>
+    <div id="printFields"></div>
+    <div class="row"><label for="matSel">Material</label><select id="matSel"></select></div>
+    <div id="matFields"></div>
+    <p class="hint" id="gSrc"></p>
+    <p class="hint">Start G-code for <b id="pName"></b>. Placeholders filled in per print: <code>{bed} {nozzle} {nozzle_low} {g29_x} {g29_y} {g29_i} {g29_j} {max_layer_z} {z_park}</code>. Edits are saved in this browser.</p>
+    <textarea id="startG" spellcheck="false" aria-label="Start G-code"></textarea>
+    <p class="hint">End G-code</p>
+    <textarea id="endG" spellcheck="false" aria-label="End G-code" style="min-height:80px"></textarea>
+    <button class="btn small" id="resetG">Reset to generic</button>
+  </details>
+  <details><summary>Presets</summary>
+    <div class="row"><input class="txt full" id="presetName" placeholder="Preset name, e.g. Fasthaus Knit Cream" aria-label="Preset name"></div>
+    <button class="btn small" id="savePreset">Save current</button>
+    <ul class="plist" id="plist"></ul>
+    <div class="seg"><button class="btn small" id="expPresets">Export presets (.json)</button><button class="btn small" id="impPresets">Import</button><input type="file" id="filePresets" accept=".json" hidden></div>
+  </details>
+</aside>
+<section class="stage">
+  <div class="tabs" role="tablist"><button role="tab" aria-selected="true" id="tab3d">3D preview</button><button role="tab" aria-selected="false" id="tabEd">Pattern editor</button></div>
+  <div class="view" id="viewPane"><canvas id="gl"></canvas><div class="badge" id="badge"></div><div class="busy" id="busy">Updating…</div><div class="legend" id="legend" hidden></div></div>
+  <div id="editorPane">
+    <div class="etools" id="etools"></div>
+    <div class="etools">
+      <button class="btn small" id="undo">Undo</button><button class="btn small" id="clearP">Clear</button><button class="btn small" id="invP">Invert</button>
+      <button class="btn small" id="flipH">Flip ↔</button><button class="btn small" id="flipV">Flip ↕</button>
+      <label class="chk">Cols <input class="num" id="eCols" type="number" min="2" max="200"></label>
+      <label class="chk">Rows <input class="num" id="eRows" type="number" min="2" max="200"></label>
+      <button class="btn small" id="applySize">Resize</button>
+    </div>
+    <canvas id="grid"></canvas>
+    <p class="hint">Click or drag to paint. Top row of the grid is the top of the object.</p>
+  </div>
+  <div class="checks" id="checks" aria-live="polite"></div>
+</section>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+/* Fasthaus Bead Lab — engine: shape sampling, woven wall, pixel→bead toolpath, G-code */
+const BeadEngine = (() => {
+  const TAU = Math.PI * 2;
+  const FIL_D = 1.75, FIL_A = Math.PI * (FIL_D / 2) ** 2;
+
+  const PRINTERS = {
+    p2s: { name: 'Bambu Lab P2S', bed: [256, 256], maxZ: 256, pause: 'M400 U1', nozzles: [0.4], kind: 'p2s' },
+    a1:  { name: 'Bambu Lab A1',  bed: [256, 256], maxZ: 256, pause: 'M400 U1', nozzles: [0.6, 0.8], kind: 'a1' },
+  };
+  // Start/end code, header, config and 3MF metadata come from the user's own Bambu Studio
+  // exports (templates.json), loaded with setTemplates().
+  let TPL = null;
+  const setTemplates = t => { TPL = t; };
+  const profileKey = (printer, nozzle) => printer + '-' + Number(nozzle).toFixed(1);
+  const profile = (printer, nozzle) => (TPL && TPL.profiles[profileKey(printer, nozzle)]) || null;
+  const MATERIALS = {
+    pla:  { name: 'PLA',      nozzle: 215, nozzleRange: [190, 230], bed: 60, bedRange: [45, 70],  fan: 100, maxFlow: 15, density: 1.24, retract: 0.8 },
+    petg: { name: 'PETG',     nozzle: 240, nozzleRange: [220, 260], bed: 75, bedRange: [65, 85],  fan: 40,  maxFlow: 10, density: 1.27, retract: 1.0 },
+    tpu:  { name: 'TPU 95A',  nozzle: 225, nozzleRange: [210, 245], bed: 40, bedRange: [30, 60],  fan: 60,  maxFlow: 3.5, density: 1.21, retract: 0.4 },
+  };
+
+  // AMS changes, expanded from each printer's change_filament_gcode template; checked against
+  // all 277 changes in the user's P2S 0.4 / A1 0.6 / A1 0.8 exports.
+  // AMS filament-change generators, expanded from the printers' own change_filament_gcode templates
+  const f3c = v => (Math.round(v * 1000) / 1000).toString();
+  const n4 = v => String(Number(Number(v).toPrecision(6)));  // slicer prints 6 significant digits
+  function p2sChange(o) {
+    // o: {prev,next (0-based), zMax, zAfter, flen, fvs, nozzle_d, tOld, tNew, tCool, ftype, mvs, count, firstLayer}
+    const L = [];
+    L.push(';======== P2S filament_change gcode ==========', ';===== 2026/05/15 =====', '');
+    L.push(`M620 S${o.next}A`, 'M204 S9000');
+    if (o.count > 1) L.push('G17', `G2 Z${f3c(o.zAfter + 0.4)} I0.86 J0.86 P1 F10000 ; spiral lift a little from second lift`);
+    L.push(';nozzle_change_gcode', `G1 Z${f3c(o.zMax + 3)} F1200`, 'M400', 'M106 P1 S0');
+    if (o.count === 2) L.push('; get travel path for change filament', ';M620.1 X54 Y0 F21000 P0', ';M620.1 X54 Y0 F21000 P1', ';M620.1 X54 Y245 F21000 P2');
+    L.push(`M620.10 A0 F${o.fvs} L${n4(o.flen)} H${o.nozzle_d} T240 P${o.tOld} S1`);
+    L.push(`M620.10 A1 F${o.fvs} L${n4(o.flen)} H${o.nozzle_d} T240 P${o.tNew} S1`);
+    L.push(`M620.15 C${o.firstLayer ? o.tNew : o.tCool}`);
+    L.push(`M620.11 P0 L0 I${o.prev} E0`, `M620.11 K0 I${o.prev} R0`, `T${o.next}`);
+    L.push(';deretract', ';VG1 E4 F523', ';VG1 E4 F261', '; VFLUSH_START');
+    const fl = +o.flen;
+    if (fl > 41.5) L.push(';VG1 E41.5 F523', `;VG1 E${n4(fl - 41.5)} F523`); else L.push(`;VG1 E${n4(fl)} F523`);
+    L.push(`SYNC T${Math.ceil(fl / 80) * 5}`, '; VFLUSH_END', `M1002 set_filament_type:${o.ftype}`, 'M400', 'M83');
+    const acc = o.firstLayer ? 500 : 10000;
+    L.push('M620.10 R2', 'M628 S0', ';VM109 S' + o.tNew, 'M629', 'M400', `M983.3 F${o.mvs} A0.4 R2`, 'M400',
+           'G1 Y247 F30000', 'G1 Y217 F18000', `G1 Z${f3c(o.zMax + 3)} F3000`, `M204 S${acc}`, `M621 S${o.next}A`);
+    L.push('M622.1 S0 ;for prev version, default skip', 'M1002 judge_flag powerloss_resume_flag', 'M622 J1',
+           `M983.3 F${o.mvs} A0.4 R2`, 'M400', 'G1 Y247 F30000', 'G1 Y217 F18000', `G1 Z${f3c(o.zMax + 3)} F3000`,
+           `M204 S${acc}`, 'M1002 set_flag powerloss_resume_flag=0', 'M623');
+    L.push(`M1015.4 S1 K1 H${o.nozzle_d} ;enable E air printing detect`, `M620.6 I${o.next} W1 ;enable ams air printing detect`,
+           'G1 Y256 F18000',
+           o.firstLayer ? 'M106 P2 S102;set first x_layer aux fan' : `M142 P1 R30 S40 U0.7 V1.0 O45; set PLA/TPU ND${o.nozzle_d} chamber autocooling`,
+           'M622.1 S0', 'M1002 judge_flag ventobox_replace_aux1_fan_flag', 'M622 J0',
+           o.firstLayer ? '    M106 P10 S102;set first x_layer left aux fan' : '    M106 P10 S178.5;set left aux fan', 'M623');
+    return L.join('\n');
+  }
+  function a1Change(o) {
+    // o: {prev,next,zMax,flen,fvs,nozzle_d,tOld,tNew,cut,ftype,m9833F,firstLayer}
+    const L = [], fvs = o.fvs, fl = +o.flen;
+    const count = Math.min(4, Math.round(fl * 2.4053 / 135));
+    const st = [0, 0, 0, 0]; for (let i = 0; i < count; i++) st[i] = fl / count;
+    L.push(';===== A1 20251031 =======================', 'M1007 S0 ; turn off mass estimation', 'G392 S0',
+           `M620 S${o.next}A`, 'M204 S9000', `G1 Z${f3c(o.zMax + 3)} F1200`, 'M400', 'M106 P1 S0', 'M106 P2 S0');
+    if (o.tOld > 142) L.push(`M104 S${o.tOld}`);
+    L.push('G1 X267 F18000', `M620.11 S1 I${o.prev} E-${o.cut} F1200`, 'M400',
+           `M620.1 E F${fvs} T240`, `M620.10 A0 F${fvs}`, `T${o.next}`, `M620.1 E F${fvs} T240`,
+           `M620.10 A1 F${fvs} L${n4(o.flen)} H${o.nozzle_d} T240`, 'G1 Y128 F9000',
+           `M620.11 S1 I${o.prev} E${o.cut} F${fvs}`, 'M628 S1', 'G92 E0', `G1 E${o.cut} F${fvs}`, 'M400', 'M629 S1',
+           'M400', 'G92 E0', 'M628 S0');
+    const wipe = () => L.push('; WIPE', 'M400', 'M106 P1 S178', 'M400 S3', 'G1 X-38.2 F18000', 'G1 X-48.2 F3000', 'G1 X-38.2 F18000', 'G1 X-48.2 F3000', 'G1 X-38.2 F18000', 'G1 X-48.2 F3000', 'M400', 'M106 P1 S0');
+    if (st[0] > 1) {
+      L.push('; FLUSH_START', '; always use highest temperature to flush', 'M400', 'M1002 set_filament_type:UNKNOWN', 'M109 S240', 'M106 P1 S60');
+      if (st[0] > 23.7) {
+        const r = st[0] - 23.7;
+        L.push('G1 E23.7 ; do not need pulsatile flushing for start part');  // feed carried from the G1 E{cut} line
+        for (let i = 0; i < 4; i++) L.push(`G1 E${n4(r * 0.02)} F50`, `G1 E${n4(r * 0.23)} F${fvs}`);
+      } else L.push(`G1 E${n4(st[0])} F${fvs}`);
+      L.push('; FLUSH_END', 'G1 E-2 F1800', 'G1 E2 F300', 'M400', `M1002 set_filament_type:${o.ftype}`);
+    }
+    for (let s = 1; s < 4; s++) {
+      if (st[s - 1] > 45 && st[s] > 1) wipe();
+      if (st[s] > 1) {
+        L.push('M106 P1 S60', '; FLUSH_START');
+        for (let i = 0; i < 5; i++) L.push(`G1 E${n4(st[s] * 0.18)} F${fvs}`, `G1 E${n4(st[s] * 0.02)} F50`);
+        L.push('; FLUSH_END');
+        if (s < 3) L.push('G1 E-2 F1800', 'G1 E2 F300');
+      }
+    }
+    L.push('M629', 'M400', 'M106 P1 S60', `M109 S${o.tNew}`, `G1 E6 F${fvs} ;Compensate for filament spillage during waiting temperature`,
+           'M400', 'G92 E0', 'G1 E-2 F1800', 'M400', 'M106 P1 S178', 'M400 S3');
+    for (let i = 0; i < 4; i++) L.push('G1 X-38.2 F18000', 'G1 X-48.2 F3000');
+    L.push('M400', `G1 Z${f3c(o.zMax + 3)}`, 'M106 P1 S0', `M204 S${o.firstLayer ? 500 : 6000}`,
+           'M622.1 S0', `M9833 F${o.m9833F} A0.3 ; cali dynamic extrusion compensation`, 'M1002 judge_flag filament_need_cali_flag', 'M622 J1',
+           '  G92 E0', '  G1 E-2 F1800', '  M400', '  M106 P1 S178', '  M400 S4',
+           '  G1 X-38.2 F18000', '  G1 X-48.2 F3000', '  G1 X-38.2 F18000 ;wipe and shake', '  G1 X-48.2 F3000',
+           '  G1 X-38.2 F12000 ;wipe and shake', '  G1 X-48.2 F3000', '  M400', '  M106 P1 S0', 'M623',
+           `M621 S${o.next}A`, 'G392 S0', 'M1007 S1');
+    return L.join('\n');
+  }
+
+  const DEFAULT_START = `; --- generic start (replace with your printer's own start G-code if you have it) ---
+G90
+M83
+M140 S{bed}
+M104 S{nozzle_wait}
+G28
+M190 S{bed}
+M109 S{nozzle}
+G92 E0
+G1 Z5 F3000
+G1 X{px0} Y{py} F6000
+G1 Z0.3 F1200
+G1 X{px1} E12 F1200
+G1 Z1 F1200
+; --- end start ---`;
+  const DEFAULT_END = `; --- end ---
+G1 E-1 F2400
+G91
+G1 Z10 F1200
+G90
+M104 S0
+M140 S0
+M106 S0
+G1 X10 Y{bedy_back} F6000
+M84
+; --- end of end ---`;
+
+  // ---------- shapes ----------
+  function cupShape(o) {
+    const H = o.height, rb = o.dBottom / 2, rt = o.dTop / 2, bulge = o.bulge || 0;
+    return {
+      kind: 'cup', H,
+      radius(theta, z) {
+        const t = Math.min(Math.max(z / H, 0), 1);
+        return rb + (rt - rb) * t + bulge * Math.sin(Math.PI * t);
+      },
+      meanRadius(z) { return this.radius(0, z); },
+      coverage() { return 1; },
+    };
+  }
+
+  // tris: Float32Array of 9*n (x,y,z per vertex), already oriented Z-up
+  function stlShape(tris, opts = {}) {
+    const n = tris.length / 9;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < tris.length; i += 3) {
+      const x = tris[i], y = tris[i + 1], z = tris[i + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    const s = opts.scale || 1;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const T = new Float32Array(tris.length);
+    for (let i = 0; i < tris.length; i += 3) {
+      T[i] = (tris[i] - cx) * s; T[i + 1] = (tris[i + 1] - cy) * s; T[i + 2] = (tris[i + 2] - z0) * s;
+    }
+    const H = (z1 - z0) * s;
+    // bucket triangles by 1 mm z bands
+    const BW = 1, nb = Math.ceil(H / BW) + 1, buckets = Array.from({ length: nb }, () => []);
+    for (let t = 0; t < n; t++) {
+      const a = t * 9;
+      const za = T[a + 2], zb = T[a + 5], zc = T[a + 8];
+      const lo = Math.max(0, Math.floor(Math.min(za, zb, zc) / BW)), hi = Math.min(nb - 1, Math.floor(Math.max(za, zb, zc) / BW));
+      for (let b = lo; b <= hi; b++) buckets[b].push(t);
+    }
+    const NT = 720, cache = new Map();
+    function sliceRadii(z) {
+      const key = Math.round(z * 100);
+      if (cache.has(key)) return cache.get(key);
+      const R = new Float32Array(NT);
+      const b = Math.min(nb - 1, Math.max(0, Math.floor(z / BW)));
+      const pts = [];
+      for (const t of buckets[b]) {
+        const a = t * 9; pts.length = 0;
+        for (let e = 0; e < 3; e++) {
+          const p = a + e * 3, q = a + ((e + 1) % 3) * 3;
+          const zp = T[p + 2], zq = T[q + 2];
+          if ((zp <= z && zq > z) || (zq <= z && zp > z)) {
+            const k = (z - zp) / (zq - zp);
+            pts.push(T[p] + (T[q] - T[p]) * k, T[p + 1] + (T[q + 1] - T[p + 1]) * k);
+          }
+        }
+        if (pts.length !== 4) continue;
+        rayHits(pts[0], pts[1], pts[2], pts[3], R);
+      }
+      // fill gaps by circular interpolation
+      let filled = 0;
+      for (let i = 0; i < NT; i++) if (R[i] > 0) filled++;
+      if (filled > 0 && filled < NT) {
+        for (let i = 0; i < NT; i++) if (R[i] === 0) {
+          let l = 1, r = 1;
+          while (R[(i - l + NT) % NT] === 0 && l < NT) l++;
+          while (R[(i + r) % NT] === 0 && r < NT) r++;
+          R[i] = (R[(i - l + NT) % NT] * r + R[(i + r) % NT] * l) / (l + r);
+        }
+      }
+      const res = { R, coverage: filled / NT };
+      cache.set(key, res);
+      return res;
+    }
+    function rayHits(ax, ay, bx, by, R) {
+      let a1 = Math.atan2(ay, ax), a2 = Math.atan2(by, bx);
+      let d = a2 - a1; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU;
+      const start = d >= 0 ? a1 : a2, span = Math.abs(d);
+      const i0 = Math.ceil(((start + TAU) % TAU) / TAU * NT), cnt = Math.floor(span / TAU * NT + 1e-9);
+      const ex = bx - ax, ey = by - ay;
+      for (let j = 0; j <= cnt; j++) {
+        const idx = (i0 + j) % NT, th = idx / NT * TAU, c = Math.cos(th), s2 = Math.sin(th);
+        const den = c * ey - s2 * ex; if (Math.abs(den) < 1e-12) continue;
+        const tt = (ax * ey - ay * ex) / den;      // distance along ray
+        const u = (ax * s2 - ay * c) / den;        // param on segment (sign per convention)
+        const uu = u;
+        if (tt > 0 && uu >= -1e-6 && uu <= 1 + 1e-6 && tt > R[idx]) R[idx] = tt;
+      }
+    }
+    return {
+      kind: 'stl', H,
+      radius(theta, z) {
+        const { R } = sliceRadii(Math.min(Math.max(z, 0.01), H - 0.01));
+        let f = ((theta % TAU) + TAU) % TAU / TAU * NT;
+        const i = Math.floor(f) % NT, j = (i + 1) % NT; f -= Math.floor(f);
+        return R[i] * (1 - f) + R[j] * f;
+      },
+      meanRadius(z) { const { R } = sliceRadii(Math.min(Math.max(z, 0.01), H - 0.01)); let s2 = 0; for (const r of R) s2 += r; return s2 / NT; },
+      coverage(z) { return sliceRadii(Math.min(Math.max(z, 0.01), H - 0.01)).coverage; },
+    };
+  }
+
+  function parseSTL(buf) {
+    const dv = new DataView(buf);
+    const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(256, buf.byteLength)));
+    const nBin = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+    if (buf.byteLength === 84 + nBin * 50 && nBin > 0) {
+      const out = new Float32Array(nBin * 9);
+      for (let i = 0; i < nBin; i++) for (let k = 0; k < 9; k++) out[i * 9 + k] = dv.getFloat32(84 + i * 50 + 12 + k * 4, true);
+      return out;
+    }
+    if (/^\s*solid/.test(head)) {
+      const txt = new TextDecoder().decode(new Uint8Array(buf));
+      const v = []; const re = /vertex\s+([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)/g; let m;
+      while ((m = re.exec(txt))) v.push(+m[1], +m[2], +m[3]);
+      return new Float32Array(v);
+    }
+    throw new Error('Not a readable STL file');
+  }
+
+  function orient(tris, mode) { // 'z' (as is) or 'y' (Y-up → Z-up)
+    if (mode !== 'y') return tris;
+    const o = new Float32Array(tris.length);
+    for (let i = 0; i < tris.length; i += 3) { o[i] = tris[i]; o[i + 1] = -tris[i + 2]; o[i + 2] = tris[i + 1]; }
+    return o;
+  }
+
+  // ---------- pattern → beads ----------
+  // pattern: {cols, rows, data:Uint8Array(cols*rows) 0=empty, 1..4 filament slot}
+  function placeBeads(shape, P, S, layers) {
+    const beads = [];
+    const { cols, rows, data } = P;
+    const reps = Math.max(1, S.repeat | 0);
+    for (let j = 0; j < rows; j++) {
+      const zRow = S.patternZ + ((rows - 1) / 2 - j) * S.pitchV;
+      if (zRow < layers.wallStartZ || zRow > layers.topZ) continue;
+      const li = layers.nearest(zRow);
+      const zl = layers.z[li];
+      for (let rpt = 0; rpt < reps; rpt++) {
+        const th0 = (S.patternAngle * Math.PI / 180) + rpt * TAU / reps;
+        const rLoc = shape.radius(th0, zl) || shape.meanRadius(zl);
+        for (let c = 0; c < cols; c++) {
+          const col = S.mirror ? cols - 1 - c : c;
+          const v = data[j * cols + col]; if (!v) continue;
+          const sArc = (c - (cols - 1) / 2) * S.pitchH;
+          const th = ((th0 + sArc / rLoc) % TAU + TAU) % TAU;
+          beads.push({ layer: li, theta: th, slot: v, row: j, d: S.beadD, dwell: S.dwell });
+        }
+      }
+    }
+    return beads;
+  }
+
+  function calibrationBeads(shape, S, layers) {
+    // 5 rings; row i = bead size step; quarter q = dwell step; a 2-bead gap marks the start of quarter 1
+    const beads = [], rowsN = 5;
+    for (let i = 0; i < rowsN; i++) {
+      const zRow = layers.wallStartZ + 6 + i * ((layers.topZ - layers.wallStartZ - 10) / (rowsN - 1));
+      const li = layers.nearest(zRow), zl = layers.z[li];
+      const r = shape.meanRadius(zl), C = TAU * r, n = Math.floor(C / (S.pitchH * 2));
+      for (let k = 2; k < n; k++) {
+        const th = k / n * TAU, q = Math.floor(th / TAU * 4);
+        beads.push({
+          layer: li, theta: th, slot: 1, row: i,
+          d: S.calib.dMin + (S.calib.dMax - S.calib.dMin) * i / (rowsN - 1),
+          dwell: S.calib.dwMin + (S.calib.dwMax - S.calib.dwMin) * q / 3,
+        });
+      }
+    }
+    return beads;
+  }
+
+  // ---------- main generator ----------
+  function generate(cfg) {
+    const t0 = Date.now();
+    const pr = { ...PRINTERS[cfg.printer], ...(cfg.printerOverride || {}) };
+    const prof = profile(cfg.printer, cfg.nozzle);
+    const estTotal = cfg.estTotal || 0;   // seconds, from a first pass, so M73 progress can be written
+    const mat = { ...MATERIALS[cfg.material], ...(cfg.materialOverride || {}) };
+    const S = Object.assign({ beadVisible: 0.25, beadColourMode: 'single' }, cfg);
+    const shape = cfg.shape;
+    const H = Math.min(shape.H, pr.maxZ - 1);
+    const lw = S.lineWidth, h = S.layerH, h1 = S.firstLayerH;
+    const warnings = [];
+    const W = (lvl, msg) => warnings.push({ lvl, msg });
+
+    // layers
+    const z = [h1]; while (z[z.length - 1] + h <= H + 1e-6) z.push(+(z[z.length - 1] + h).toFixed(4));
+    const nBottom = Math.min(S.bottomLayers, z.length);
+    const layers = {
+      z, wallStartZ: z[Math.min(nBottom, z.length - 1)], topZ: z[z.length - 1],
+      nearest(q) { let lo = 0, hi = z.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (z[m] < q) lo = m; else hi = m; } return Math.abs(z[lo] - q) < Math.abs(z[hi] - q) ? lo : hi; },
+    };
+
+    // loop resolution & wave count (fixed for coherent knit)
+    const Rmax = Math.max(shape.meanRadius(z[0]), shape.meanRadius(z[(z.length / 2) | 0]), shape.meanRadius(z[z.length - 1]));
+    const Rmid = shape.meanRadius(z[(z.length / 2) | 0]);
+    const lambda = Math.max(S.waveLength, lw * 1.5);
+    const nWaves = Math.max(8, Math.round(TAU * Rmid / lambda));
+    const N = Math.max(360, Math.ceil(TAU * Rmax / (lambda / S.ptsPerWave)));
+
+    // beads
+    const beads = S.calibration ? calibrationBeads(shape, S, layers) : (S.pattern ? placeBeads(shape, S.pattern, S, layers) : []);
+    const beadsWanted = beads.map(b => ({ layer: b.layer, slot: b.slot }));
+    if (S.beadColourMode !== 'ams') for (const b of beads) b.slot = 1;
+    const beadsByLayer = new Map();
+    for (const b of beads) { if (!beadsByLayer.has(b.layer)) beadsByLayer.set(b.layer, []); beadsByLayer.get(b.layer).push(b); }
+    for (const arr of beadsByLayer.values()) arr.sort((a, b) => a.theta - b.theta);
+
+    // colour bands (manual filament change) → map layerIndex → slot
+    const bandAt = new Map();
+    for (const bd of (S.bands || [])) if (bd.z > 0) bandAt.set(layers.nearest(bd.z), bd);
+
+    // zones (wave amplitude by height)
+    function zoneAt(zz) {
+      for (const zn of (S.zones || [])) if (zz >= zn.from && zz < zn.to) return zn;
+      return { type: 'woven' };
+    }
+
+    // ---- G-code writer ----
+    const cx = pr.bed[0] / 2, cy = pr.bed[1] / 2;
+    const out = [];
+    let X = 0, Y = 0, Z = 0, Etot = 0, time = 0, dist = 0, retracted = false;
+    const f3 = v => (Math.round(v * 1000) / 1000).toString();
+    const eFor = (len, w, hh) => (w * hh * len) / FIL_A * S.flow;
+    function move(x, y, zz, e, F) {
+      const dx = x - X, dy = y - Y, dz = zz - Z, L = Math.hypot(dx, dy, dz);
+      let line = 'G1';
+      if (Math.abs(dx) > 1e-4) line += ' X' + f3(x);
+      if (Math.abs(dy) > 1e-4) line += ' Y' + f3(y);
+      if (Math.abs(dz) > 1e-5) line += ' Z' + f3(zz);
+      if (e) { line += ' E' + (Math.round(e * 100000) / 100000); Etot += e; }
+      line += ' F' + Math.round(F);
+      if (line !== 'G1 F' + Math.round(F)) out.push(line);
+      time += L / (F / 60); dist += L; X = x; Y = y; Z = zz;
+    }
+    function retract() { if (!retracted) { out.push('G1 E-' + mat.retract + ' F2400'); retracted = true; time += 0.05; } }
+    function unretract() { if (retracted) { out.push('G1 E' + mat.retract + ' F2400'); retracted = false; time += 0.05; } }
+    function travel(x, y, zz) {
+      const L = Math.hypot(x - X, y - Y);
+      if (L > 2) { const zt = Math.max(Z, zz) + 0.4; retract(); move(X, Y, zt, 0, 1200); move(x, y, zt, 0, S.travelSpeed * 60); move(x, y, zz, 0, 1200); unretract(); }
+      else move(x, y, zz, 0, S.travelSpeed * 60);
+    }
+
+    const footR0 = Math.max(...Array.from({ length: 36 }, (_, i) => shape.radius(i / 36 * TAU, z[0]))) + S.stepOut;
+    const zTop = z[z.length - 1];
+    const V = {
+      t0: 0, bed: mat.bed, nozzle: mat.nozzle, nozzle_wait: Math.round(mat.nozzle * 0.75), nozzle_low: mat.nozzle - 20, nozzle_m50: mat.nozzle - 50,
+      px0: 10, px1: Math.min(110, pr.bed[0] - 10), py: 5, bedy_back: pr.bed[1] - 10,
+      g29_x: Math.max(0, cx - footR0).toFixed(2), g29_y: Math.max(0, cy - footR0).toFixed(2),
+      g29_i: Math.min(pr.bed[0], footR0 * 2).toFixed(2), g29_j: Math.min(pr.bed[1], footR0 * 2).toFixed(2),
+      park1: (prof && prof.park === 'p2s' ? Math.min(256, zTop + 80 - zTop / 2) : (zTop + 100 < 250 ? zTop + 100 : 250)).toFixed(2),
+      park2: (prof && prof.park === 'p2s' ? Math.min(254, zTop + 78 - zTop / 2) : (zTop + 100 < 250 ? zTop + 98 : 248)).toFixed(2),
+      max_layer_z: zTop.toFixed(2), z_plus04: (zTop + 0.4).toFixed(2), z_plus10: Math.min(pr.maxZ, zTop + 10).toFixed(2), z_park: Math.min(pr.maxZ, pr.builtin === 'p2s' ? zTop + 80 - zTop / 2 : zTop + 100).toFixed(2),
+      z_park2: Math.min(pr.maxZ - 2, (pr.builtin === 'p2s' ? zTop + 80 - zTop / 2 : zTop + 100) - 2).toFixed(2),
+    };
+    const sub = s => s.replace(/\{zmax([+-][\d.]+)\}/g, (m, d) => (zTop + parseFloat(d)).toFixed(2)).replace(/\{(\w+)\}/g, (m, k) => k in V ? V[k] : m);
+
+    out.push('; Fasthaus Bead Lab — generated G-code');
+    out.push(`; printer=${pr.name} material=${mat.name} nozzle=${S.nozzle} layer=${h} line=${lw} waves=${nWaves} beads=${beads.length}`);
+    out.push('; relative extrusion (M83)');
+    out.push(sub(S.startGcode || (prof ? prof.start : DEFAULT_START)));
+    out.push('M83'); out.push('G92 E0');
+
+    // preview collectors
+    const prevRings = []; // Float32Array per layer: x,y,z * N (wall centerline)
+    const prevBeads = [];
+    const prevFill = [];
+
+    let slot = 1;
+    const amsReady = !!prof;                                   // a verified change sequence exists for this printer+nozzle
+    const amsTpl = S.beadColourMode === 'ams' && amsReady ? pr.kind : null;
+    const useAms = !!amsTpl && /^(PLA|PETG)/.test(mat.name);
+    let wallSlot = 1, curSlot = 1, swapsDone = 0, pendingPrime = false;
+    const usedSlots = new Set([1]);
+    const seqSlots = [1];
+    const eBySlot = {}; let eMark = 0;
+    const settleE = () => { eBySlot[curSlot] = (eBySlot[curSlot] || 0) + (Etot - eMark); eMark = Etot; };
+    const flushVol = S.flushVol || 450, flen = flushVol / FIL_A;      // mm of filament, as the slicer computes it
+    const p6 = v => String(Number(Number(v).toPrecision(6)));
+    function toolchange(next, zl, firstLayer) {
+      if (next === curSlot) return;
+      retract();                                                // like the slicer: retract before leaving the part
+      settleE();
+      const o = {
+        prev: curSlot - 1, next: next - 1, zMax: zl, zAfter: zl + 0.4, flen, fvs: (mat.maxFlow / 2.4053 * 60).toFixed(3),
+        nozzle_d: String(S.nozzle), tOld: mat.nozzle, tNew: mat.nozzle, tCool: mat.nozzle - 10, ftype: mat.name.split(' ')[0],
+        mvs: p6(mat.maxFlow / 2.4), count: swapsDone + 1, firstLayer: !!firstLayer, cut: 18,
+        m9833F: p6(Math.max(1, lw * h * S.wallSpeed) / 2.4),
+      };
+      out.push('; filament end gcode ');
+      out.push(pr.kind === 'p2s' ? p2sChange(o) : a1Change(o));
+      out.push(`M106 S${Math.round(mat.fan / 100 * 255)}`);
+      out.push(`M104 S${mat.nozzle} ; set nozzle temperature`);
+      out.push('; filament start gcode');
+      time += S.swapSec; swapsDone++; curSlot = next; usedSlots.add(next); seqSlots.push(next);
+      retracted = false; Y = pr.kind === 'p2s' ? 256 : 128; X = pr.kind === 'p2s' ? X : -48.2; Z = zl + 3; pendingPrime = true;
+    }
+    function returnTo(x, y, zl) { // after a change: travel over, drop, prime the new filament
+      move(x, y, Z, 0, S.travelSpeed * 60);
+      move(x, y, zl, 0, 3000);
+      out.push('G1 E2 F1800');
+      pendingPrime = false; retracted = false;
+    }
+    function hop(x, y, zl) { // short lifted hop between beads
+      retract(); move(X, Y, zl + S.beadLift, 0, 1200); move(x, y, zl + S.beadLift, 0, S.travelSpeed * 60); move(x, y, zl, 0, 1200); unretract();
+    }
+    function doBead(b, w, zl) { // nozzle is at wall point w, height zl, unretracted
+      const ox = Math.cos(w[2]), oy = Math.sin(w[2]);
+      const bx = w[0] + ox * S.stepOut, by = w[1] + oy * S.stepOut, bz = zl + S.beadZ;
+      const vol = Math.PI / 6 * b.d ** 3 * S.beadFlow;
+      const eB = vol / FIL_A;
+      const fB = Math.max(30, S.beadRate / FIL_A * 60);
+      const share = Math.min(0.9, Math.max(0, S.beadVisible || 0));
+      out.push('; FEATURE: Overhang wall', `; LINE_WIDTH: ${f3(b.d)}`);
+      if (S.stepOut > 0.05 && share > 0) {
+        out.push(`G1 X${f3(bx)} Y${f3(by)} Z${f3(bz)} E${Math.round(eB * share * 100000) / 100000} F${Math.round(fB)} ; bead out`);
+        Etot += eB * share; time += eB * share / (fB / 60); X = bx; Y = by; Z = bz;
+      } else move(bx, by, bz, 0, 1800);
+      const eRest = eB * (1 - (S.stepOut > 0.05 ? share : 0));
+      if (eRest > 0) { out.push(`G1 E${(Math.round(eRest * 100000) / 100000)} F${Math.round(fB)} ; bead`); Etot += eRest; time += eRest / (fB / 60); }
+      if (b.dwell > 0) { out.push(`G4 P${Math.round(b.dwell * 1000)}`); time += b.dwell; }
+      retract();
+      move(bx, by, bz + S.beadLift, 0, 1200);
+      move(w[0], w[1], bz + S.beadLift, 0, 3000);
+      move(w[0], w[1], zl, 0, 1200);
+      unretract();
+      out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
+      prevBeads.push((w[3] + S.stepOut) * Math.cos(w[2]), (w[3] + S.stepOut) * Math.sin(w[2]), zl - b.d * 0.3, b.d, b.slot);
+    }
+    const fanOnLayer = 2;
+    let layerTimeSum = 0, firstLayerSec = 0;
+    for (let li = 0; li < z.length; li++) {
+      const zl = z[li], isFirst = li === 0, isBottom = li < nBottom;
+      const speed = isFirst ? S.firstSpeed : S.wallSpeed;
+      const hh = isFirst ? h1 : h;
+      const tLayer0 = time;
+      out.push('; CHANGE_LAYER', `; Z_HEIGHT: ${f3(zl)}`, `; LAYER_HEIGHT: ${f3(hh)}`,
+               `; layer num/total_layer_count: ${li + 1}/${z.length}`, '; update layer progress', `M73 L${li + 1}`, `M991 S0 P${li} ;notify layer change`);
+      if (estTotal > 0) { const done = Math.min(99, Math.floor(time / estTotal * 100)); out.push(`M73 P${done} R${Math.max(0, Math.round((estTotal - time) / 60))}`); }
+      if (li === fanOnLayer) out.push(`M106 S${Math.round(mat.fan / 100 * 255)}`);
+      if (bandAt.has(li)) {
+        const bd = bandAt.get(li);
+        if (useAms) { wallSlot = bd.slot; toolchange(wallSlot, zl, isFirst); }
+        else {
+          out.push(`; COLOUR CHANGE → filament slot ${bd.slot}${bd.label ? ' (' + bd.label + ')' : ''}`);
+          retract(); move(X, Y, Z + 5, 0, 1200); out.push(pr.pause); unretract();
+        }
+        slot = bd.slot;
+      }
+      const zn = zoneAt(zl);
+      const A = zn.type === 'smooth' ? 0 : (zn.type === 'ribs' ? (zn.amp ?? S.waveAmp) : S.waveAmp);
+      const nW = zn.type === 'ribs' ? Math.max(8, Math.round(nWaves * (lambda / (zn.len || lambda * 3)))) : nWaves;
+      const phase = zn.type === 'ribs' ? li * (zn.shift ?? 0.15) * TAU : li * S.waveShift * TAU;
+      const seam = (S.seamAngle || 0) * Math.PI / 180;
+
+      out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
+      // wall loop points
+      const ring = new Float32Array(N * 3);
+      const wallPt = (u) => {
+        const th = seam + u * TAU;
+        const r = shape.radius(th, zl);
+        const rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phase));
+        return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), th, rc];
+      };
+      const allB = (beadsByLayer.get(li) || []).map(b => ({ ...b, u: (((b.theta - seam) % TAU) + TAU) % TAU / TAU })).sort((a, b) => a.u - b.u);
+      const inlineSlot = useAms ? wallSlot : null;
+      const lb = useAms ? allB.filter(b => b.slot === inlineSlot) : allB;
+      const later = useAms ? allB.filter(b => b.slot !== inlineSlot) : [];
+      let bi = 0;
+      const p0 = wallPt(0);
+      if (pendingPrime) returnTo(p0[0], p0[1], zl); else travel(p0[0], p0[1], zl);
+      for (let k = 1; k <= N; k++) {
+        const u = k / N;
+        // beads lying before this point
+        while (bi < lb.length && lb[bi].u <= u) {
+          const b = lb[bi++];
+          const w = wallPt(b.u);
+          const L = Math.hypot(w[0] - X, w[1] - Y);
+          move(w[0], w[1], zl, eFor(L, lw, hh), speed * 60);
+          doBead(b, w, zl);
+        }
+        const p = wallPt(u % 1 === 0 && k === N ? 0 : u);
+        const L = Math.hypot(p[0] - X, p[1] - Y);
+        move(p[0], p[1], zl, eFor(L, lw, hh), speed * 60);
+        ring[(k - 1) * 3] = p[0] - cx; ring[(k - 1) * 3 + 1] = p[1] - cy; ring[(k - 1) * 3 + 2] = zl;
+      }
+      prevRings.push(ring);
+
+      // bottom fill: concentric loops inward
+      if (isBottom) {
+        out.push('; FEATURE: Bottom surface', `; LINE_WIDTH: ${f3(lw)}`);
+        const base = (th) => shape.radius(th, zl) - lw / 2 - 2 * A - lw * 0.9;
+        const M = 180;
+        for (let k = 0; ; k++) {
+          const off = k * lw * 0.95;
+          const rr0 = base(seam) - off; if (rr0 < lw * 0.8) break;
+          const fill = [];
+          for (let m = 0; m <= M; m++) {
+            const th = seam + m / M * TAU, rr = Math.max(0.1, base(th) - off);
+            fill.push(cx + rr * Math.cos(th), cy + rr * Math.sin(th));
+          }
+          travel(fill[0], fill[1], zl);
+          for (let m = 1; m <= M; m++) { const L = Math.hypot(fill[m * 2] - X, fill[m * 2 + 1] - Y); move(fill[m * 2], fill[m * 2 + 1], zl, eFor(L, lw, hh), (isFirst ? S.firstSpeed : S.wallSpeed * 1.5) * 60); }
+          if (li === 0 || li === nBottom - 1) prevFill.push({ z: zl, r: rr0 });
+        }
+      }
+      // other-colour beads: one AMS change per colour, then back to the wall filament
+      if (later.length) {
+        const slots = [...new Set(later.map(b => b.slot))].sort((a, b) => a - b);
+        for (const sl of slots) {
+          toolchange(sl, zl);
+          const grp = later.filter(b => b.slot === sl);
+          grp.forEach((b, gi) => {
+            const w = wallPt(b.u);
+            if (gi === 0) returnTo(w[0], w[1], zl); else hop(w[0], w[1], zl);
+            doBead(b, w, zl);
+          });
+        }
+        if (li < z.length - 1) toolchange(wallSlot, zl);
+      }
+      // minimum layer time
+      const lt = time - tLayer0;
+      if (lt < S.minLayerTime && !isBottom) { const p = S.minLayerTime - lt; out.push(`G4 P${Math.round(p * 1000)} ; min layer time`); time += p; }
+      layerTimeSum += time - tLayer0;
+      if (li === 0) firstLayerSec = time - tLayer0;
+    }
+    out.push(sub(S.endGcode || (prof ? prof.end : DEFAULT_END)));
+
+    settleE();
+    const gramsBySlot = {}; for (const k in eBySlot) gramsBySlot[k] = eBySlot[k] * FIL_A / 1000 * mat.density;
+    const st0 = Etot * FIL_A / 1000 * mat.density;
+    if (!prof) W('bad', `No printer profile for the ${pr.name} with a ${S.nozzle} mm nozzle. Available: ${Object.keys((TPL && TPL.profiles) || {}).join(', ') || 'none loaded'}.`);
+    // ---- checks ----
+    const footR = Math.max(...Array.from({ length: 36 }, (_, i) => shape.radius(i / 36 * TAU, z[0]))) + S.stepOut + 3;
+    if (footR * 2 > Math.min(pr.bed[0], pr.bed[1])) W('bad', `Model is ${(footR * 2).toFixed(0)} mm wide; ${pr.name} bed is ${pr.bed[0]}×${pr.bed[1]} mm.`);
+    if (shape.H > pr.maxZ) W('bad', `Model is ${shape.H.toFixed(0)} mm tall; ${pr.name} max is ${pr.maxZ} mm. Trimmed to fit.`);
+    const flow = lw * h * S.wallSpeed;
+    if (flow > mat.maxFlow) W('bad', `Wall flow ${flow.toFixed(1)} mm³/s is over the ${mat.name} limit of ${mat.maxFlow}. Lower wall speed.`);
+    if (S.beadRate > mat.maxFlow) W('bad', `Bead flow ${S.beadRate} mm³/s is over the ${mat.name} limit.`);
+    if (mat.nozzle < mat.nozzleRange[0] || mat.nozzle > mat.nozzleRange[1]) W('bad', `Nozzle ${mat.nozzle} °C is outside the usual ${mat.name} range ${mat.nozzleRange.join('–')} °C.`);
+    if (mat.bed < mat.bedRange[0] || mat.bed > mat.bedRange[1]) W('warn', `Bed ${mat.bed} °C is outside the usual ${mat.name} range ${mat.bedRange.join('–')} °C.`);
+    if (lw < S.nozzle * 0.9 || lw > S.nozzle * 1.6) W('warn', `Line width ${lw} mm is unusual for a ${S.nozzle} mm nozzle (try ${(S.nozzle * 1.2).toFixed(2)}).`);
+    if (h > S.nozzle * 0.75) W('bad', `Layer height ${h} mm is too tall for a ${S.nozzle} mm nozzle.`);
+    if (S.waveAmp > lw * 1.6) W('warn', 'Wave depth is large compared with the line width; layers may not bond.');
+    if (S.pitchH < S.beadD * 0.9 || S.pitchV < S.beadD * 0.9) W('warn', 'Bead spacing is smaller than bead size: neighbouring beads will merge.');
+    if (shape.kind === 'stl') {
+      let low = 0; for (let i = 0; i < z.length; i += 5) if (shape.coverage(z[i]) < 0.9) low++;
+      if (low > 0) W('warn', `${low * 5} layers could not be read cleanly as one outline around the centre (open mesh, off-centre or split shape). Check the preview.`);
+    }
+    // overhang check on mean profile
+    let maxOver = 0;
+    for (let i = 1; i < z.length; i++) { const dr = shape.meanRadius(z[i]) - shape.meanRadius(z[i - 1]); maxOver = Math.max(maxOver, Math.atan2(dr, h) * 180 / Math.PI); }
+    if (maxOver > 45) W('bad', `Wall leans out up to ${maxOver.toFixed(0)}° — over 45° a single wall will sag.`);
+    else if (maxOver > 30) W('warn', `Wall leans out up to ${maxOver.toFixed(0)}°. Fine for plain wall; beads there may droop.`);
+    const skipped = S.pattern && !S.calibration ? S.pattern.data.reduce((a, v) => a + (v ? 1 : 0), 0) * Math.max(1, S.repeat | 0) - beads.length : 0;
+    if (skipped > 0) W('warn', `${skipped} beads fall above or below the wall and were left out. Move the pattern or reduce its size.`);
+
+    // multi-colour cost (informational)
+    // what multi-colour would cost, measured from the pattern itself
+    let swaps = 0, mcLayers = 0;
+    if (S.pattern && !S.calibration) {
+      const wanted = new Map();
+      for (const b of beadsWanted) { if (!wanted.has(b.layer)) wanted.set(b.layer, new Set()); wanted.get(b.layer).add(b.slot); }
+      for (const set of wanted.values()) { const n = new Set([...set].filter(v => v !== 1)).size; if (n) { mcLayers++; swaps += n + 1; } }
+      const distinct = new Set(beadsWanted.map(b => b.slot).filter(v => v !== 1));
+      if (distinct.size) {
+        if (S.beadColourMode === 'ams' && !amsTpl) W('bad', `No verified AMS change sequence for the ${pr.name} with a ${S.nozzle} mm nozzle. Export a 2-colour .gcode.3mf for it from Bambu Studio to add it.`);
+        else if (S.beadColourMode === 'ams' && !useAms) W('bad', `${mat.name} can't be swapped through the AMS here. Use PLA or PETG for multi-colour beads.`);
+        else if (S.beadColourMode === 'ams') W('info', `AMS: ${swapsDone} filament changes across ${mcLayers} layers, about ${(swapsDone * flushVol / 1000 * mat.density).toFixed(0)} g of purge and +${(swapsDone * S.swapSec / 60).toFixed(0)} min. Load slot 1 (wall) in AMS slot 1, then slots 2–4 in AMS slots 2–4.`);
+        else W('info', `This pattern uses ${distinct.size + 1} colours. Printed with AMS swaps it would need about ${swaps} swaps across ${mcLayers} layers (~${(swaps * flushVol / 1000 * mat.density).toFixed(0)} g purge, +${(swaps * S.swapSec / 60).toFixed(0)} min on a ${st0.toFixed(0)} g part). Beads are exported in the wall filament.`);
+      }
+    }
+
+    const grams = Etot * FIL_A / 1000 * mat.density;
+    const gcode = out.join('\n') + '\n';
+    return {
+      gcode, warnings,
+      stats: { layers: z.length, beads: beads.length, mcLayers, swapsDone, slotsUsed: [...usedSlots].sort(), seqSlots, firstLayerSec: firstLayerSec, gramsBySlot, metresBySlot: Object.fromEntries(Object.entries(eBySlot).map(([k, v]) => [k, v / 1000])), minutes: time / 60, grams, metres: Etot / 1000, nWaves, ptsPerLoop: N, height: z[z.length - 1], width: footR * 2 - 6, swaps, ms: Date.now() - t0, beadsAround: Math.floor(TAU * Rmid / S.pitchH), rowsUp: Math.floor((layers.topZ - layers.wallStartZ) / S.pitchV) },
+      preview: { rings: prevRings, beads: prevBeads, fill: prevFill, N },
+    };
+  }
+
+  // ---------- image → pixel pattern ----------
+  // img: {width,height,data:Uint8ClampedArray RGBA}; opts {cols, colors(1..4), threshold(0..255), dither, invert, bgMode:'light'|'dark'|'alpha'}
+  function imageToPattern(img, opts) {
+    const cols = Math.max(2, opts.cols | 0);
+    const rows = Math.max(2, Math.round(cols * img.height / img.width * (opts.aspect || 1)));
+    // area-average downsample
+    const px = new Float32Array(cols * rows * 4);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const xa = Math.floor(i * img.width / cols), xb = Math.max(xa + 1, Math.floor((i + 1) * img.width / cols));
+      const ya = Math.floor(j * img.height / rows), yb = Math.max(ya + 1, Math.floor((j + 1) * img.height / rows));
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      for (let y = ya; y < yb; y += Math.max(1, ((yb - ya) / 6) | 0)) for (let x = xa; x < xb; x += Math.max(1, ((xb - xa) / 6) | 0)) {
+        const o = (y * img.width + x) * 4; r += img.data[o]; g += img.data[o + 1]; b += img.data[o + 2]; a += img.data[o + 3]; n++;
+      }
+      const o = (j * cols + i) * 4; px[o] = r / n; px[o + 1] = g / n; px[o + 2] = b / n; px[o + 3] = a / n;
+    }
+    const data = new Uint8Array(cols * rows);
+    const lum = (o) => 0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2];
+    // foreground mask (bead vs no bead)
+    const fgVal = new Float32Array(cols * rows);
+    for (let k = 0; k < cols * rows; k++) {
+      const o = k * 4; let v;
+      if (opts.bgMode === 'alpha') v = px[o + 3];
+      else if (opts.bgMode === 'dark') v = lum(o);
+      else v = 255 - lum(o);
+      if (opts.invert) v = 255 - v;
+      fgVal[k] = v;
+    }
+    const thr = 255 - opts.threshold;
+    if (opts.dither) {
+      const e = Float32Array.from(fgVal);
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+        const k = j * cols + i, on = e[k] >= thr ? 1 : 0; data[k] = on;
+        const err = e[k] - (on ? 255 : 0);
+        if (i + 1 < cols) e[k + 1] += err * 7 / 16;
+        if (j + 1 < rows) { if (i > 0) e[k + cols - 1] += err * 3 / 16; e[k + cols] += err * 5 / 16; if (i + 1 < cols) e[k + cols + 1] += err / 16; }
+      }
+    } else for (let k = 0; k < cols * rows; k++) data[k] = fgVal[k] >= thr ? 1 : 0;
+    // colour split among foreground (k-means on RGB)
+    const K = Math.max(1, Math.min(3, (opts.colors | 0) || 1));
+    let centers = [];
+    if (K > 1) {
+      const fg = []; for (let k = 0; k < cols * rows; k++) if (data[k]) fg.push(k);
+      if (fg.length) {
+        // init: spread by luminance
+        const sorted = fg.slice().sort((a, b) => lum(a * 4) - lum(b * 4));
+        for (let c = 0; c < K; c++) { const o = sorted[Math.floor((c + 0.5) / K * sorted.length)] * 4; centers.push([px[o], px[o + 1], px[o + 2]]); }
+        const asg = new Uint8Array(cols * rows);
+        for (let it = 0; it < 12; it++) {
+          const acc = centers.map(() => [0, 0, 0, 0]);
+          for (const k of fg) {
+            const o = k * 4; let best = 0, bd = Infinity;
+            centers.forEach((c, ci) => { const d = (px[o] - c[0]) ** 2 + (px[o + 1] - c[1]) ** 2 + (px[o + 2] - c[2]) ** 2; if (d < bd) { bd = d; best = ci; } });
+            asg[k] = best; acc[best][0] += px[o]; acc[best][1] += px[o + 1]; acc[best][2] += px[o + 2]; acc[best][3]++;
+          }
+          centers = centers.map((c, ci) => acc[ci][3] ? [acc[ci][0] / acc[ci][3], acc[ci][1] / acc[ci][3], acc[ci][2] / acc[ci][3]] : c);
+        }
+        for (const k of fg) data[k] = 2 + asg[k]; // slots 2..4
+      }
+    } else for (let k = 0; k < cols * rows; k++) if (data[k]) data[k] = opts.slot || 2;
+    return { cols, rows, data, centers: centers.map(c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')) };
+  }
+
+  // pixel art: each pixel = bead; background = most common corner colour or transparent
+  function pixelArtToPattern(img, opts = {}) {
+    const { width: cols, height: rows, data: d } = img;
+    const key = o => d[o + 3] < 128 ? 'T' : (d[o] >> 4) + ',' + (d[o + 1] >> 4) + ',' + (d[o + 2] >> 4);
+    const corners = [0, (cols - 1) * 4, ((rows - 1) * cols) * 4, ((rows * cols) - 1) * 4].map(key);
+    const bg = corners.sort((a, b) => corners.filter(x => x === b).length - corners.filter(x => x === a).length)[0];
+    const counts = new Map();
+    for (let k = 0; k < cols * rows; k++) { const kk = key(k * 4); if (kk !== bg) counts.set(kk, (counts.get(kk) || 0) + 1); }
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
+    const data = new Uint8Array(cols * rows); const centers = [];
+    top.forEach(t => { const [r, g, b] = t.split(',').map(v => (+v << 4) + 8); centers.push('#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')); });
+    for (let k = 0; k < cols * rows; k++) {
+      const kk = key(k * 4); if (kk === bg) continue;
+      let idx = top.indexOf(kk);
+      if (idx < 0) { // nearest of top colours
+        const o = k * 4; let bd = Infinity;
+        top.forEach((t, ti) => { const [r, g, b] = t.split(',').map(v => (+v << 4) + 8); const dd = (d[o] - r) ** 2 + (d[o + 1] - g) ** 2 + (d[o + 2] - b) ** 2; if (dd < bd) { bd = dd; idx = ti; } });
+      }
+      data[k] = opts.single ? 2 : 2 + Math.max(0, idx);
+    }
+    return { cols, rows, data, centers };
+  }
+
+  function fromRows(rowsTxt, map) { // rows of chars → pattern
+    const rows = rowsTxt.length, cols = Math.max(...rowsTxt.map(r => r.length));
+    const data = new Uint8Array(cols * rows);
+    rowsTxt.forEach((r, j) => [...r].forEach((ch, i) => { data[j * cols + i] = map[ch] || 0; }));
+    return { cols, rows, data };
+  }
+
+
+  // compact MD5 → lowercase hex, operating on Uint8Array
+  function md5(bytes) {
+    const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22, 5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+               4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23, 6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+    const K = new Uint32Array(64);
+    for (let i = 0; i < 64; i++) K[i] = (Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+    const len = bytes.length, bitLen = len * 8;
+    const padded = new Uint8Array((((len + 8) >> 6) + 1) << 6);
+    padded.set(bytes); padded[len] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(padded.length - 8, bitLen >>> 0, true);
+    dv.setUint32(padded.length - 4, Math.floor(bitLen / 4294967296), true);
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    const M = new Uint32Array(16);
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let i = 0; i < 16; i++) M[i] = dv.getUint32(off + i * 4, true);
+      let A = a0, B = b0, C = c0, D = d0;
+      for (let i = 0; i < 64; i++) {
+        let F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = i; }
+        else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+        else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+        else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+        F = (F + A + K[i] + M[g]) >>> 0;
+        A = D; D = C; C = B;
+        B = (B + ((F << S[i]) | (F >>> (32 - S[i])))) >>> 0;
+      }
+      a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+    }
+    let out = '';
+    for (const v of [a0, b0, c0, d0]) for (let i = 0; i < 4; i++) out += ((v >>> (i * 8)) & 255).toString(16).padStart(2, '0');
+    return out;
+  }
+
+  // ---------- zip (store) ----------
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  async function deflateRaw(u8) {
+    if (typeof CompressionStream === 'undefined') return null;
+    const stream = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  // files: [{name, data:Uint8Array, store?:true}] -> Blob. Deflate where available, as Bambu Studio does.
+  async function zip(files) {
+    const enc = new TextEncoder(); const parts = []; const central = []; let off = 0;
+    for (const f of files) {
+      const nm = enc.encode(f.name), crc = crc32(f.data), raw = f.data.length;
+      let body = f.data, method = 0;
+      if (!f.store) { const d = await deflateRaw(f.data); if (d) { body = d; method = 8; } }   // Bambu deflates every non-image part
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
+      lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true); lh.setUint32(18, body.length, true); lh.setUint32(22, raw, true);
+      lh.setUint16(26, nm.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), nm, body);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, method, true);
+      ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true); ch.setUint32(20, body.length, true); ch.setUint32(24, raw, true);
+      ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+      central.push(new Uint8Array(ch.buffer), nm);
+      off += 30 + nm.length + body.length;
+    }
+    const cdSize = central.reduce((a, p) => a + p.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+  }
+
+  // ---------- Bambu .gcode.3mf (structure mirrored from the user's own Bambu Studio exports) ----------
+  const TRAY = { PLA: 'GFA00', PETG: 'GFG00', TPU: 'GFU01' };
+  const b64u8 = b => { const s = typeof atob === 'function' ? atob(b) : Buffer.from(b, 'base64').toString('binary'); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+  const xmlEsc = t => String(t).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+  function hms(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return (h ? h + 'h ' : '') + (h || m ? m + 'm ' : '') + s + 's'; }
+  function patchSettingsJSON(js, cfgIn, mat, hex) {
+    const o = JSON.parse(js);
+    o.layer_height = String(cfgIn.layerH); o.initial_layer_print_height = String(cfgIn.firstLayerH);
+    if (Array.isArray(o.filament_colour)) o.filament_colour = o.filament_colour.map((c, i) => hex[i] || c);
+    for (const k of ['nozzle_temperature', 'nozzle_temperature_initial_layer']) if (Array.isArray(o[k])) o[k] = o[k].map(() => String(mat.nozzle));
+    for (const k of ['textured_plate_temp', 'textured_plate_temp_initial_layer', 'hot_plate_temp', 'hot_plate_temp_initial_layer']) if (Array.isArray(o[k])) o[k] = o[k].map(() => String(mat.bed));
+    o.enable_prime_tower = '0';
+    return JSON.stringify(o, null, 4) + '\n';
+  }
+  function patchConfigBlock(cfgTxt, cfgIn, mat, hex) {
+    const rep = (k, f) => { cfgTxt = cfgTxt.replace(new RegExp('^; ' + k + ' = (.*)$', 'm'), (m, v) => '; ' + k + ' = ' + f(v)); };
+    rep('layer_height', () => cfgIn.layerH); rep('initial_layer_print_height', () => cfgIn.firstLayerH);
+    rep('filament_colour', v => v.split(';').map((c, i) => hex[i] || c).join(';'));
+    rep('nozzle_temperature', v => v.split(',').map(() => mat.nozzle).join(','));
+    rep('nozzle_temperature_initial_layer', v => v.split(',').map(() => mat.nozzle).join(','));
+    rep('textured_plate_temp', v => v.split(',').map(() => mat.bed).join(','));
+    rep('textured_plate_temp_initial_layer', v => v.split(',').map(() => mat.bed).join(','));
+    rep('enable_prime_tower', () => 0);
+    return cfgTxt;
+  }
+  // thumbs: optional {plate, small, top} PNG Uint8Arrays rendered by the page
+  async function gcode3mf(res, cfgIn, thumbs = {}) {
+    const prof = profile(cfgIn.printer, cfgIn.nozzle);
+    if (!prof || !TPL) return null;
+    const enc = new TextEncoder(), st = res.stats;
+    const mat = { ...MATERIALS[cfgIn.material], ...(cfgIn.materialOverride || {}) };
+    const ftype = mat.name.split(' ')[0], tray = TRAY[ftype] || 'GFA00';
+    const hex = (cfgIn.slotHex || []).map(h => (h || '#FFFFFF').toUpperCase());
+    const used = (st.slotsUsed && st.slotsUsed.length ? st.slotsUsed : [1]).slice().sort((a, b) => a - b);
+    const gBy = st.gramsBySlot || { 1: st.grams }, mBy = st.metresBySlot || { 1: st.metres };
+    const secs = st.minutes * 60, zTop = st.height, dens = mat.density;
+    // G-code: header + config from the profile, then our executable block
+    const hdr = prof.header
+      .replace(/; model printing time: .*/, `; model printing time: ${hms(secs)}; total estimated time: ${hms(secs)}`)
+      .replace(/; total layer number: .*/, `; total layer number: ${st.layers}`)
+      .replace(/; total filament length \[mm\] : .*/, '; total filament length [mm] : ' + used.map(s => ((mBy[s] || 0) * 1000).toFixed(2)).join(','))
+      .replace(/; total filament volume \[cm\^3\] : .*/, '; total filament volume [cm^3] : ' + used.map(s => ((gBy[s] || 0) / dens * 1000).toFixed(2)).join(','))
+      .replace(/; total filament weight \[g\] : .*/, '; total filament weight [g] : ' + used.map(s => (gBy[s] || 0).toFixed(2)).join(','))
+      .replace(/; max_z_height: .*/, `; max_z_height: ${zTop.toFixed(2)}`)
+      .replace(/; filament: .*/, '; filament: ' + used.join(','));
+    const gtxt = hdr + '\n\n' + patchConfigBlock(prof.config, cfgIn, mat, hex) + '\n\n; EXECUTABLE_BLOCK_START\n' + res.gcode.trimEnd() + '\n; EXECUTABLE_BLOCK_END\n';
+    const gbytes = enc.encode(gtxt), sum = md5(gbytes).toUpperCase();
+    // plate_1.json + slice_info.config
+    const pr = PRINTERS[cfgIn.printer], cx = pr.bed[0] / 2, cy = pr.bed[1] / 2, half = st.width / 2;
+    const bbox = [cx - half, cy - half, cx + half, cy + half].map(v => +v.toFixed(5));
+    const plateJson = JSON.stringify({ bbox_all: bbox, bbox_objects: [{ area: +(st.width * st.width).toFixed(4), bbox, id: 113, layer_height: +cfgIn.layerH, name: cfgIn.jobName || 'Bead print' }],
+      bed_type: 'textured_plate', filament_colors: used.map(s => hex[s - 1] || '#FFFFFF'), filament_ids: used.map(s => s - 1), first_extruder: 0,
+      first_layer_time: +(st.firstLayerSec || 0).toFixed(6), is_seq_print: false, nozzle_diameter: +cfgIn.nozzle, version: 2 });
+    const loads = {}; (st.seqSlots || [1]).forEach(s => { loads[s] = (loads[s] || 0) + 1; });
+    const perLoad = pr.kind === 'p2s' ? 13 : 25;
+    const fil = used.map(s => `    <filament id="${s}" tray_info_idx="${tray}" type="${ftype}" color="${hex[s - 1] || '#FFFFFF'}" used_m="${(mBy[s] || 0).toFixed(2)}" used_g="${(gBy[s] || 0).toFixed(2)}" group_id="0" nozzle_diameter="${Number(cfgIn.nozzle).toFixed(2)}" volume_type="Standard" used_for_object="true" used_for_support="false" total_load_time="${((loads[s] || 1) * perLoad).toFixed(2)}" total_unload_time="${((loads[s] || 1) * perLoad).toFixed(2)}"/>`).join('\n');
+    const slice = prof.slice_info
+      .replace(/(key="prediction" value=")[^"]*/, '$1' + Math.round(secs))
+      .replace(/(key="weight" value=")[^"]*/, '$1' + st.grams.toFixed(2))
+      .replace(/(key="first_layer_time" value=")[^"]*/, '$1' + (st.firstLayerSec || 0).toFixed(6))
+      .replace(/<object identify_id="(\d+)" name="[^"]*"/, `<object identify_id="$1" name="${xmlEsc(cfgIn.jobName || 'Bead print')}"`)
+      .replace(/(\s*<filament id=[\s\S]*?\/>\n)+/, '\n' + fil + '\n')
+      .replace(/<layer_filament_list [^>]*\/>/, `<layer_filament_list filament_list="${used.map(s => s - 1).join(' ')}" layer_ranges="0 ${st.layers - 1}" />`);
+    const seq = st.seqSlots || [1];
+    const fseq = JSON.stringify({ plate_1: { nozzle_sequence: seq.map(() => 0), optimal_assignment: [0, 0, 0, 0], sequence: seq } });
+    const today = new Date().toISOString().slice(0, 10);
+    const model = TPL.shared['3D/3dmodel.model']
+      .replace(/(name="CreationDate">)[^<]*/, '$1' + today).replace(/(name="ModificationDate">)[^<]*/, '$1' + today)
+      .replace(/(name="Title">)[^<]*/, '$1' + xmlEsc(cfgIn.jobName || ''));
+    const sh = TPL.shared, T = enc.encode.bind(enc);
+    const png = (k, own) => own || b64u8(sh['Metadata/' + k]);
+    // same order and compression as Bambu Studio's own export
+    const files = [
+      { name: '[Content_Types].xml', data: T(sh['[Content_Types].xml']) },
+      { name: 'Metadata/plate_1.png', data: png('plate_1.png', thumbs.plate), store: true },
+      { name: 'Metadata/plate_1_small.png', data: png('plate_1_small.png', thumbs.small), store: true },
+      { name: 'Metadata/plate_no_light_1.png', data: png('plate_no_light_1.png', thumbs.plate), store: true },
+      { name: 'Metadata/top_1.png', data: png('top_1.png', thumbs.top), store: true },
+      { name: 'Metadata/pick_1.png', data: png('pick_1.png'), store: true },
+      { name: 'Metadata/plate_1.json', data: T(plateJson) },
+      { name: '3D/3dmodel.model', data: T(model) },
+      { name: 'Metadata/project_settings.config', data: T(patchSettingsJSON(prof.project_settings, cfgIn, mat, hex)) },
+      { name: 'Metadata/plate_1.gcode.md5', data: T(sum) },
+      { name: 'Metadata/plate_1.gcode', data: gbytes },
+      { name: 'Metadata/_rels/model_settings.config.rels', data: T(sh['Metadata/_rels/model_settings.config.rels']) },
+      { name: 'Metadata/model_settings.config', data: T(sh['Metadata/model_settings.config']) },
+      { name: 'Metadata/cut_information.xml', data: T(sh['Metadata/cut_information.xml']) },
+      { name: 'Metadata/slice_info.config', data: T(slice) },
+      { name: 'Metadata/filament_sequence.json', data: T(fseq) },
+      { name: '_rels/.rels', data: T(sh['_rels/.rels']) },
+    ];
+    return { files, md5: sum, bytes: gbytes.length };
+  }
+  return { PRINTERS, MATERIALS, setTemplates, profile, profileKey, gcode3mf, md5, p2sChange, a1Change, DEFAULT_START, DEFAULT_END, cupShape, stlShape, parseSTL, orient, generate, imageToPattern, pixelArtToPattern, fromRows, zip, crc32 };
+})();
+if (typeof module !== 'undefined') module.exports = BeadEngine;
+
+</script>
+<script>
+{
+const E = BeadEngine, $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast = (m, ms = 3200) => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); };
+const store = { get(k, d) { try { const v = localStorage.getItem('fbl:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('fbl:' + k, JSON.stringify(v)); } catch (e) {} } };
+
+// ---------- samples ----------
+const SAMPLES = {
+  Snowflake: { rows: ["#...........#",".#.........#.","..#.......#..","#..#######..#",".##.......##.","...#..#..#...","..#..###..#..","###.#####.###","..#..###..#..","...#..#..#...",".##.......##.","#..#######..#","..#.......#..",".#.........#.","#...........#"], map: { '#': 1 } },
+  Strawberry: { rows: ["...g.g.g...","....ggg....",".rrrrrrrrr.","rrrrrrrrrrr","rrrrrrrrrrr","rrrrrrrrrrr",".rrrrrrrrr.",".rrrrrrrrr.","..rrrrrrr..","...rrrrr...","....rrr....",".....r....."], map: { r: 2, g: 3 } },
+  Heart: { rows: [".##...##.","####.####","#########","#########",".#######.","..#####..","...###...","....#...."], map: { '#': 2 } },
+  'Initial F': { rows: ["#######","#######","##.....","##.....","######.","######.","##.....","##.....","##.....","##....."], map: { '#': 1 } },
+};
+const toPat = s => { const p = E.fromRows(s.rows, s.map); return { cols: p.cols, rows: p.rows, data: Array.from(p.data) }; };
+
+// ---------- state ----------
+const DEF = {
+  name: 'snowflake-cup',
+  model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80 },
+  pattern: toPat(SAMPLES.Snowflake),
+  place: { pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
+  wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0 },
+  bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, calibration: false, calib: { dMin: 1.8, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
+  colour: { beadMode: 'single', slots: [{ name: 'Cream', hex: '#efe6d6' }, { name: 'Raspberry', hex: '#c2185b' }, { name: 'Leaf', hex: '#4e6b2f' }, { name: 'Blue', hex: '#3a5fb5' }], bands: [] },
+  print: { printer: 'p2s', format: '3mf', nozzle: 0.4, layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, flow: 1, bottomLayers: 4, wallSpeed: 25, firstSpeed: 15, travelSpeed: 150, minLayerTime: 8, purgeG: 0.5, flushVol: 450, swapSec: 45 },
+  material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
+};
+const clone = o => JSON.parse(JSON.stringify(o));
+let S = Object.assign(clone(DEF), store.get('state', {}));
+for (const k of Object.keys(DEF)) if (typeof DEF[k] === 'object' && !Array.isArray(DEF[k])) S[k] = Object.assign(clone(DEF[k]), S[k] || {});
+let gcodeStore = store.get('gcode', {});
+let stlTris = null, stlShapeCache = null, lastResult = null;
+const getP = p => p.split('.').reduce((o, k) => o[k], S);
+const setP = (p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((o, k) => o[k], S)[last] = v; };
+
+// ---------- field builder ----------
+function fields(host, list) {
+  $(host).innerHTML = list.map(f => {
+    const id = 'f_' + f.p.replace(/\./g, '_');
+    if (f.type === 'chk') return `<label class="chk"><input type="checkbox" id="${id}" data-p="${f.p}"> ${esc(f.l)}</label>`;
+    return `<div class="row"><label for="${id}">${esc(f.l)}${f.u ? ' <span style="color:var(--mute)">(' + esc(f.u) + ')</span>' : ''}</label><div class="ctl"><input type="range" id="${id}r" data-p="${f.p}" min="${f.min}" max="${f.max}" step="${f.st}" aria-label="${esc(f.l)}"><input class="num" type="number" id="${id}" data-p="${f.p}" min="${f.min}" max="${f.max}" step="${f.st}"></div></div>`;
+  }).join('');
+  for (const el of $(host).querySelectorAll('[data-p]')) {
+    const p = el.dataset.p;
+    el.addEventListener('input', () => {
+      const v = el.type === 'checkbox' ? el.checked : parseFloat(el.value);
+      if (el.type !== 'checkbox' && !isFinite(v)) return;
+      setP(p, v); if (p.startsWith('material.')) S.material.edited = true; syncField(p); changed();
+    });
+  }
+}
+function syncField(p) {
+  const id = 'f_' + p.replace(/\./g, '_'), v = getP(p);
+  const a = $(id), b = $(id + 'r');
+  if (a) { if (a.type === 'checkbox') a.checked = !!v; else if (document.activeElement !== a) a.value = v; }
+  if (b && document.activeElement !== b) b.value = v;
+}
+function syncAll() { for (const el of document.querySelectorAll('[data-p]')) syncField(el.dataset.p); }
+
+fields('cupFields', [
+  { p: 'model.dBottom', l: 'Bottom diameter', u: 'mm', min: 30, max: 200, st: 1 },
+  { p: 'model.dTop', l: 'Top diameter', u: 'mm', min: 30, max: 200, st: 1 },
+  { p: 'model.height', l: 'Height', u: 'mm', min: 20, max: 240, st: 1 },
+  { p: 'model.bulge', l: 'Belly (±)', u: 'mm', min: -20, max: 20, st: 0.5 },
+]);
+fields('stlFields', [{ p: 'model.stlHeight', l: 'Scale to height', u: 'mm', min: 20, max: 250, st: 1 }]);
+fields('placeFields', [
+  { p: 'place.patternZ', l: 'Pattern centre height', u: 'mm', min: 0, max: 250, st: 0.5 },
+  { p: 'place.patternAngle', l: 'Pattern angle', u: '°', min: 0, max: 359, st: 1 },
+  { p: 'place.repeat', l: 'Repeat around', u: '×', min: 1, max: 12, st: 1 },
+  { p: 'place.pitchH', l: 'Bead spacing across', u: 'mm', min: 1.5, max: 8, st: 0.1 },
+  { p: 'place.pitchV', l: 'Bead spacing up', u: 'mm', min: 1.5, max: 8, st: 0.1 },
+  { p: 'place.mirror', l: 'Mirror pattern', type: 'chk' },
+]);
+fields('wallFields', [
+  { p: 'wall.waveAmp', l: 'Wave depth', u: 'mm', min: 0, max: 1.2, st: 0.05 },
+  { p: 'wall.waveLength', l: 'Wave length', u: 'mm', min: 0.8, max: 6, st: 0.1 },
+  { p: 'wall.waveShift', l: 'Shift per layer', u: 'of a wave', min: 0, max: 1, st: 0.05 },
+  { p: 'wall.ptsPerWave', l: 'Points per wave', u: '', min: 4, max: 16, st: 1 },
+  { p: 'wall.ribsH', l: 'Bottom rib band height', u: 'mm', min: 0, max: 40, st: 0.5 },
+  { p: 'wall.ribsAmp', l: 'Rib depth', u: 'mm', min: 0, max: 1.2, st: 0.05 },
+  { p: 'wall.ribsLen', l: 'Rib length', u: 'mm', min: 1, max: 12, st: 0.5 },
+  { p: 'wall.smoothTop', l: 'Smooth rim band', u: 'mm', min: 0, max: 20, st: 0.5 },
+  { p: 'wall.seamAngle', l: 'Layer start angle', u: '°', min: 0, max: 359, st: 1 },
+]);
+fields('beadFields', [
+  { p: 'bead.beadD', l: 'Bead size', u: 'mm', min: 1, max: 5, st: 0.1 },
+  { p: 'bead.beadFlow', l: 'Bead plastic ×', u: '', min: 0.4, max: 2, st: 0.05 },
+  { p: 'bead.beadRate', l: 'Push rate', u: 'mm³/s', min: 0.5, max: 8, st: 0.1 },
+  { p: 'bead.dwell', l: 'Pause after bead', u: 's', min: 0, max: 3, st: 0.1 },
+  { p: 'bead.stepOut', l: 'Step out from wall', u: 'mm', min: 0, max: 3, st: 0.05 },
+  { p: 'bead.beadZ', l: 'Nozzle height offset', u: 'mm', min: -1, max: 1, st: 0.05 },
+  { p: 'bead.beadLift', l: 'Lift-away (anti-tail)', u: 'mm', min: 0, max: 3, st: 0.1 },
+  { p: 'bead.beadVisible', l: 'Show beads in slicer preview', u: 'share on step-out', min: 0, max: 0.9, st: 0.05 },
+]);
+fields('calibFields', [
+  { p: 'bead.calib.dMin', l: 'Smallest bead (bottom ring)', u: 'mm', min: 1, max: 5, st: 0.1 },
+  { p: 'bead.calib.dMax', l: 'Largest bead (top ring)', u: 'mm', min: 1, max: 5, st: 0.1 },
+  { p: 'bead.calib.dwMin', l: 'Shortest pause (quarter A)', u: 's', min: 0, max: 3, st: 0.1 },
+  { p: 'bead.calib.dwMax', l: 'Longest pause (quarter D)', u: 's', min: 0, max: 3, st: 0.1 },
+]);
+fields('printFields', [
+  { p: 'print.layerH', l: 'Layer height', u: 'mm', min: 0.08, max: 0.6, st: 0.01 },
+  { p: 'print.firstLayerH', l: 'First layer', u: 'mm', min: 0.1, max: 0.6, st: 0.01 },
+  { p: 'print.lineWidth', l: 'Line width', u: 'mm', min: 0.3, max: 1.2, st: 0.01 },
+  { p: 'print.flow', l: 'Flow ×', u: '', min: 0.8, max: 1.2, st: 0.01 },
+  { p: 'print.bottomLayers', l: 'Solid bottom layers', u: '', min: 0, max: 12, st: 1 },
+  { p: 'print.wallSpeed', l: 'Wall speed', u: 'mm/s', min: 5, max: 120, st: 1 },
+  { p: 'print.firstSpeed', l: 'First layer speed', u: 'mm/s', min: 5, max: 60, st: 1 },
+  { p: 'print.travelSpeed', l: 'Travel speed', u: 'mm/s', min: 50, max: 300, st: 5 },
+  { p: 'print.minLayerTime', l: 'Min layer time', u: 's', min: 0, max: 30, st: 1 },
+  { p: 'print.flushVol', l: 'Flush per AMS change', u: 'mm³', min: 150, max: 900, st: 10 },
+]);
+fields('matFields', [
+  { p: 'material.nozzle', l: 'Nozzle temp', u: '°C', min: 170, max: 300, st: 1 },
+  { p: 'material.bed', l: 'Bed temp', u: '°C', min: 0, max: 110, st: 1 },
+  { p: 'material.fan', l: 'Fan', u: '%', min: 0, max: 100, st: 5 },
+  { p: 'material.maxFlow', l: 'Max flow', u: 'mm³/s', min: 1, max: 40, st: 0.5 },
+  { p: 'material.retract', l: 'Retraction', u: 'mm', min: 0, max: 3, st: 0.1 },
+]);
+
+// selects
+$('printerSel').innerHTML = Object.entries(E.PRINTERS).map(([k, v]) => `<option value="${k}">${esc(v.name)} — ${v.bed[0]}×${v.bed[1]}×${v.maxZ}</option>`).join('');
+$('matSel').innerHTML = Object.entries(E.MATERIALS).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
+const NOZZLE_PRESETS = {
+  0.4: { print: { layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, wallSpeed: 25 }, bead: { beadD: 2.4, stepOut: 0.9 }, place: { pitchH: 3, pitchV: 3 }, wall: { waveAmp: 0.35, waveLength: 1.6 } },
+  0.6: { print: { layerH: 0.3, firstLayerH: 0.3, lineWidth: 0.7, wallSpeed: 18 }, bead: { beadD: 3.0, stepOut: 1.1 }, place: { pitchH: 3.8, pitchV: 3.8 }, wall: { waveAmp: 0.5, waveLength: 2.2 } },
+  0.8: { print: { layerH: 0.4, firstLayerH: 0.4, lineWidth: 0.9, wallSpeed: 12 }, bead: { beadD: 3.6, stepOut: 1.3 }, place: { pitchH: 4.5, pitchV: 4.5 }, wall: { waveAmp: 0.6, waveLength: 2.8 } },
+};
+const pkey = () => E.profileKey(S.print.printer, S.print.nozzle);
+function applyNozzle(n, quiet) {
+  S.print.nozzle = n; const pz = NOZZLE_PRESETS[n];
+  if (pz) { Object.assign(S.print, pz.print); Object.assign(S.bead, pz.bead); Object.assign(S.place, pz.place); Object.assign(S.wall, pz.wall); }
+  if (!quiet) toast(`Settings adjusted for a ${n} mm nozzle`);
+}
+function applyProfileTemps(quiet) {
+  const prof = E.profile(S.print.printer, S.print.nozzle);
+  if (!prof || S.material.edited || S.material.key !== 'pla') return;
+  Object.assign(S.material, { nozzle: prof.defaults.nozzle, bed: prof.defaults.bed, maxFlow: prof.defaults.maxFlow });
+  if (!quiet) toast(`${E.PRINTERS[S.print.printer].name}: PLA set to ${prof.defaults.nozzle} °C / ${prof.defaults.bed} °C from your profile`);
+}
+function renderNozzles() {
+  const list = E.PRINTERS[S.print.printer].nozzles;
+  $('nozzleSel').innerHTML = list.map(n => `<option value="${n}">${n.toFixed(1)} mm</option>`).join('');
+  if (!list.includes(+S.print.nozzle)) applyNozzle(list[0], true);
+  $('nozzleSel').value = String(S.print.nozzle);
+}
+$('printerSel').onchange = e => {
+  S.print.printer = e.target.value; renderNozzles(); applyProfileTemps(); syncAll();
+  loadGcodeText(); beadModeHint(); changed();
+};
+$('nozzleSel').onchange = e => { applyNozzle(parseFloat(e.target.value)); applyProfileTemps(true); syncAll(); loadGcodeText(); beadModeHint(); changed(); };
+$('fmtSel').onchange = e => { S.print.format = e.target.value; fmtHint(); save(); };
+function fmtHint() {
+  $('fmtHint').className = 'hint';
+  $('fmtHint').textContent = S.print.format === '3mf'
+    ? (inClaude ? 'Saves as .gcode.3mf.zip. Delete the ".zip" from the name, then open it in Bambu Studio: it should go straight to Preview, ready for Print plate.' : 'Saves a .gcode.3mf that opens straight into Preview in Bambu Studio, ready for Print plate.')
+    : (inClaude ? 'Saves the raw .gcode inside a .zip. Open it in Bambu Studio / Orca with the G-code viewer.' : 'Saves the raw .gcode. Open it in Bambu Studio / Orca with the G-code viewer.');
+}
+$('matSel').onchange = e => { const k = e.target.value; S.material = { key: k, ...E.MATERIALS[k] }; applyProfileTemps(true); syncAll(); changed(); };
+function loadGcodeText() {
+  const k = pkey(), g = gcodeStore[k] || {}, prof = E.profile(S.print.printer, S.print.nozzle), pr = E.PRINTERS[S.print.printer];
+  $('startG').value = g.start || (prof ? prof.start : E.DEFAULT_START); $('endG').value = g.end || (prof ? prof.end : E.DEFAULT_END);
+  $('pName').textContent = pr.name + ' · ' + Number(S.print.nozzle).toFixed(1) + ' mm';
+  const own = !!(g.start || g.end);
+  $('gSrc').textContent = own ? 'Your pasted start/end code is in use.' : prof ? `Using the start/end code from your own ${pr.name} ${Number(S.print.nozzle).toFixed(1)} mm export. Temperatures, first filament, bed-levelling area and park height are filled in for each print.` : 'Generic start/end code — no profile for this printer and nozzle.';
+  $('gSrc').className = own || prof ? 'hint lv-ok' : 'hint lv-warn';
+}
+$('startG').oninput = $('endG').oninput = () => { gcodeStore[pkey()] = { start: $('startG').value, end: $('endG').value }; store.set('gcode', gcodeStore); };
+$('resetG').onclick = () => { delete gcodeStore[pkey()]; store.set('gcode', gcodeStore); loadGcodeText(); toast('Reset to the code from your export for this printer'); };
+
+// segmented buttons
+function seg(host, get, set) {
+  const btns = $(host).querySelectorAll('button');
+  const paint = () => btns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === get())));
+  btns.forEach(b => b.onclick = () => { set(b.dataset.v); paint(); });
+  paint(); return paint;
+}
+const paintBeadMode = seg('beadMode', () => S.colour.beadMode, v => { S.colour.beadMode = v; beadModeHint(); changed(); });
+function beadModeHint() {
+  const el = $('beadModeHint'), ams = S.colour.beadMode === 'ams';
+  const okAms = !!E.profile(S.print.printer, S.print.nozzle);
+  el.className = ams && !okAms ? 'hint lv-warn' : 'hint';
+  el.textContent = ams
+    ? (okAms
+        ? 'Real AMS changes: per layer, the wall and same-colour beads print first, then each other colour\'s beads, then back to the wall filament. Put slot 1 in AMS slot 1, slot 2 in AMS slot 2, and so on. Colour bands also become AMS changes.'
+        : 'No change sequence for this printer and nozzle yet.')
+    : 'Every bead prints in the loaded wall filament, which is what the exported G-code does. The preview shows them that way too. Design colours are kept in the pattern editor.';
+}
+const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $('cupFields').hidden = v !== 'cup'; $('stlBox').hidden = v !== 'stl'; if (v === 'stl' && !stlTris) $('stlInfo').textContent = 'Choose an STL to texture. Until then the cup generator is shown.'; changed(); });
+
+// samples
+$('samples').innerHTML = Object.keys(SAMPLES).map(k => `<button data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('');
+$('samples').querySelectorAll('button').forEach(b => b.onclick = () => { pushUndo(); S.pattern = toPat(SAMPLES[b.dataset.k]); $('convBox').hidden = true; $('jobName').value = b.dataset.k.toLowerCase().replace(/\s+/g, '-') + '-cup'; changed(); drawEditor(); });
+
+// colour slots
+function renderSlots() {
+  $('slots').innerHTML = S.colour.slots.map((s, i) => `<div class="slot"><input type="color" value="${esc(s.hex)}" data-i="${i}" aria-label="Slot ${i + 1} colour"><div><small>Slot ${i + 1}${i === 0 ? ' · wall' : ''}</small><input type="text" value="${esc(s.name)}" data-n="${i}" aria-label="Slot ${i + 1} name"></div></div>`).join('');
+  $('slots').querySelectorAll('input[type=color]').forEach(el => el.oninput = () => { S.colour.slots[el.dataset.i].hex = el.value; drawEditor(); renderEtools(); changed(true); });
+  $('slots').querySelectorAll('input[type=text]').forEach(el => el.oninput = () => { S.colour.slots[el.dataset.n].name = el.value; save(); });
+}
+function renderBands() {
+  $('bands').innerHTML = S.colour.bands.map((b, i) => `<div class="row"><label>From <input class="num" type="number" step="0.5" value="${b.z}" data-bz="${i}" aria-label="Band height"> mm use</label><div class="ctl"><select data-bs="${i}" aria-label="Band slot">${S.colour.slots.map((s, k) => `<option value="${k + 1}" ${b.slot === k + 1 ? 'selected' : ''}>${k + 1} · ${esc(s.name)}</option>`).join('')}</select><button class="btn small" data-bx="${i}" aria-label="Remove band">×</button></div></div>`).join('');
+  $('bands').querySelectorAll('[data-bz]').forEach(el => el.oninput = () => { S.colour.bands[el.dataset.bz].z = parseFloat(el.value) || 0; changed(); });
+  $('bands').querySelectorAll('[data-bs]').forEach(el => el.onchange = () => { S.colour.bands[el.dataset.bs].slot = +el.value; changed(); });
+  $('bands').querySelectorAll('[data-bx]').forEach(el => el.onclick = () => { S.colour.bands.splice(+el.dataset.bx, 1); renderBands(); changed(); });
+}
+$('addBand').onclick = () => { S.colour.bands.push({ z: Math.round(shapeH() * 0.5), slot: 2 }); renderBands(); changed(); };
+
+// calibration
+$('calibChk').onchange = e => { S.bead.calibration = e.target.checked; $('calibBox').hidden = !e.target.checked; changed(); };
+function calibTable() {
+  const c = S.bead.calib, rows = [0, 1, 2, 3, 4].map(i => (c.dMin + (c.dMax - c.dMin) * i / 4).toFixed(1));
+  const q = [0, 1, 2, 3].map(i => (c.dwMin + (c.dwMax - c.dwMin) * i / 3).toFixed(2));
+  $('calibTable').innerHTML = `<p class="hint">Five rings of beads, bottom to top = bead size. Going anticlockwise (seen from above) from the 2-bead gap, quarters A–D = pause time. Pick the cell with the roundest beads and copy its numbers into Bead size / Pause.</p><table class="cal"><tr><th>Ring</th><th>Bead mm</th></tr>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r}</td></tr>`).join('')}</table> <table class="cal"><tr><th>Quarter</th><th>Pause s</th></tr>${q.map((v, i) => `<tr><td>${'ABCD'[i]}</td><td>${v}</td></tr>`).join('')}</table>`;
+}
+
+// ---------- image → pattern ----------
+let srcImg = null, convMode = 'pixel';
+const conv = { cols: 24, threshold: 128, colors: 1, dither: false, invert: false, bg: 'light', crop: true };
+function renderConvFields() {
+  const f = convMode === 'photo' ? [
+    ['cols', 'Beads across', 4, 120, 1], ['threshold', 'Bead threshold', 1, 254, 1], ['colors', 'Bead colours', 1, 3, 1]] : [['cols', 'Beads across', 2, 160, 1], ['threshold', 'Bead threshold', 1, 254, 1]];
+  $('convFields').innerHTML = f.map(([k, l, mn, mx, st]) => `<div class="row"><label for="cv_${k}">${l}</label><div class="ctl"><input type="range" id="cv_${k}r" min="${mn}" max="${mx}" step="${st}" value="${conv[k]}" data-k="${k}" aria-label="${l}"><input class="num" type="number" id="cv_${k}" min="${mn}" max="${mx}" step="${st}" value="${conv[k]}" data-k="${k}"></div></div>`).join('') +
+    `<div class="row"><label for="cv_bg">Background</label><select id="cv_bg"><option value="light">Light (beads = dark)</option><option value="dark">Dark (beads = light)</option><option value="alpha">Transparent</option></select></div>` +
+    (convMode === 'photo' ? `<label class="chk"><input type="checkbox" id="cv_dither"> Dither (for photos)</label>` : '') +
+    `<label class="chk"><input type="checkbox" id="cv_invert"> Invert</label><label class="chk"><input type="checkbox" id="cv_crop"> Crop to content</label>`;
+  $('convFields').querySelectorAll('[data-k]').forEach(el => el.oninput = () => { conv[el.dataset.k] = parseFloat(el.value); if (el.dataset.k === 'cols') conv.rowsFixed = null; $('convFields').querySelectorAll(`[data-k=${el.dataset.k}]`).forEach(o => { if (o !== el) o.value = el.value; }); runConvert(); });
+  $('cv_bg').value = conv.bg; $('cv_bg').onchange = e => { conv.bg = e.target.value; runConvert(); };
+  for (const k of ['dither', 'invert', 'crop']) { const el = $('cv_' + k); if (el) { el.checked = conv[k]; el.onchange = () => { conv[k] = el.checked; runConvert(); }; } }
+}
+seg('convMode', () => convMode, v => { convMode = v; renderConvFields(); runConvert(); });
+function cropImage(img) {
+  if (!conv.crop) return img;
+  const { width: w, height: h, data: d } = img; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4, L = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+    let fg = conv.bg === 'alpha' ? d[o + 3] > 40 : conv.bg === 'dark' ? L > 60 : L < 200 && d[o + 3] > 40;
+    if (conv.invert) fg = !fg;
+    if (fg) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return img;
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, out = new Uint8ClampedArray(cw * ch * 4);
+  for (let y = 0; y < ch; y++) out.set(d.subarray(((y + y0) * w + x0) * 4, ((y + y0) * w + x0 + cw) * 4), y * cw * 4);
+  return { width: cw, height: ch, data: out };
+}
+function runConvert() {
+  if (!srcImg) return;
+  const img = cropImage(srcImg);
+  let p;
+  if (convMode === 'pixel' && img.width <= 200 && img.height <= 200 && !srcImg.scaled) p = E.pixelArtToPattern(img);
+  else p = E.imageToPattern(img, { aspect: conv.rowsFixed && srcImg.scaled && convMode === 'pixel' ? (conv.rowsFixed / conv.cols) / (img.height / img.width) : 1, cols: conv.cols, colors: convMode === 'photo' ? conv.colors : 1, threshold: conv.threshold, dither: convMode === 'photo' && conv.dither, invert: conv.invert, bgMode: conv.bg, slot: 2 });
+  if (p.centers && p.centers.length && convMode === 'photo' && conv.colors > 1) p.centers.forEach((c, i) => { if (S.colour.slots[i + 1]) S.colour.slots[i + 1].hex = c; });
+  if (convMode === 'pixel' || conv.colors === 1) p.data = p.data.map(v => v ? (S.lastConvSlot || 2) : 0);
+  S.pattern = { cols: p.cols, rows: p.rows, data: Array.from(p.data) };
+  drawThumb($('patThumb'), S.pattern); renderSlots(); drawEditor(); changed();
+}
+function fgMask(img) {
+  const { width: w, height: h, data: d } = img, m = new Uint8Array(w * h), thr = conv.threshold;
+  for (let k = 0; k < w * h; k++) {
+    const o = k * 4, L = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+    let v = conv.bg === 'alpha' ? d[o + 3] : conv.bg === 'dark' ? L : (d[o + 3] < 128 ? 0 : 255 - L);
+    if (conv.invert) v = 255 - v;
+    m[k] = v >= 255 - thr ? 1 : 0;
+  }
+  return m;
+}
+function detectGrid(img) { // cell = typical square size + typical gap, from runs of bead / background pixels
+  const { width: w, height: h } = img, m = fgMask(img);
+  const fgRuns = [], bgRuns = [];
+  const scan = (len, get, lines) => {
+    for (const t of lines) {
+      let cur = get(t, 0), start = 0;
+      for (let i = 1; i <= len; i++) {
+        const v = i < len ? get(t, i) : -1;
+        if (v !== cur) { const L = i - start; if (cur === 1) fgRuns.push(L); else if (cur === 0 && start > 0 && i < len) bgRuns.push(L); cur = v; start = i; }
+      }
+    }
+  };
+  const ys = [], xs = []; const sy = Math.max(1, Math.floor(h / 200)), sx = Math.max(1, Math.floor(w / 200));
+  for (let y = 0; y < h; y += sy) ys.push(y); for (let x = 0; x < w; x += sx) xs.push(x);
+  scan(w, (y, x) => m[y * w + x], ys); scan(h, (x, y) => m[y * w + x], xs);
+  const mode = (arr, lo) => { const hst = new Map(); for (const v of arr) if (v >= lo) { for (const d of [-1, 0, 1]) hst.set(v + d, (hst.get(v + d) || 0) + (d ? 0.5 : 1)); } let best = 0, bv = 0; for (const [k, c] of hst) if (c > bv) { bv = c; best = k; } return { v: best, n: bv }; };
+  if (fgRuns.length < 6) return null;
+  const fg = mode(fgRuns, 2);
+  const shortBg = bgRuns.filter(v => v < fg.v * 0.5);
+  const gap = shortBg.length >= fgRuns.length * 0.15 ? mode(shortBg, 1).v : 0;
+  let cell = fg.v + gap;
+  if (!gap) { const bg = mode(bgRuns, 2); if (bg.n > 0 && bg.v < cell) cell = bg.v; }
+  const cols = Math.max(2, Math.round((w + gap) / cell)), rows = Math.max(2, Math.round((h + gap) / cell));
+  const share = fgRuns.filter(v => Math.abs(v - fg.v) <= 2 || Math.abs((v + gap) / cell - Math.round((v + gap) / cell)) < 0.12).length / fgRuns.length;
+  return { cols, rows, cell, gap, strength: share };
+}
+function autoGrid(quiet) {
+  if (!srcImg) return false;
+  const g = detectGrid(cropImage(srcImg));
+  if (!g || g.strength < 0.6 || g.cols > 160) { if (!quiet) toast('No clear pixel grid found. Set "Beads across" by hand.'); return false; }
+  conv.cols = g.cols; conv.rowsFixed = g.rows; srcImg.scaled = true;
+  renderConvFields(); runConvert();
+  toast(`Pixel grid detected: ${g.cols} × ${g.rows} beads`);
+  return true;
+}
+$('autoGrid').onclick = () => autoGrid(false);
+function drawThumb(cv, p) {
+  const c = cv.getContext('2d'), sz = Math.min(cv.width / p.cols, cv.height / p.rows);
+  c.clearRect(0, 0, cv.width, cv.height); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+  for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) { const v = p.data[j * p.cols + i]; if (v) { c.fillStyle = S.colour.slots[v - 1].hex; c.beginPath(); c.arc((i + .5) * sz, (j + .5) * sz, sz * 0.42, 0, 7); c.fill(); } }
+}
+function loadImageFile(file) {
+  const url = URL.createObjectURL(file), im = new Image();
+  im.onload = () => {
+    const max = 900, k = Math.min(1, max / Math.max(im.width, im.height));
+    const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * k)); cv.height = Math.max(1, Math.round(im.height * k));
+    const c = cv.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(im, 0, 0, cv.width, cv.height);
+    const id = c.getImageData(0, 0, cv.width, cv.height);
+    srcImg = { width: id.width, height: id.height, data: id.data, scaled: false };
+    const th = $('srcThumb').getContext('2d'), s = Math.min(160 / cv.width, 160 / cv.height);
+    th.fillStyle = '#fff'; th.fillRect(0, 0, 160, 160); th.imageSmoothingEnabled = false; th.drawImage(cv, 0, 0, cv.width * s, cv.height * s);
+    $('convBox').hidden = false; pushUndo();
+    convMode = 'pixel'; conv.dither = false;
+    renderConvFields();
+    if (im.width <= 200 && im.height <= 200) runConvert();
+    else if (!autoGrid(true)) { convMode = 'photo'; conv.cols = Math.min(40, lastResult ? lastResult.stats.beadsAround : 40); renderConvFields(); runConvert(); toast('Converted as a photo/logo. Adjust beads across, threshold and colours.'); }
+    document.querySelectorAll('#convMode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === convMode)));
+    $('jobName').value = file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'pattern';
+    URL.revokeObjectURL(url);
+  };
+  im.onerror = () => toast('That image could not be read.');
+  im.src = url;
+}
+function dropZone(zone, input, picker, handler) {
+  $(picker).onclick = e => { e.preventDefault(); $(input).click(); };
+  $(input).onchange = e => { if (e.target.files[0]) handler(e.target.files[0]); e.target.value = ''; };
+  const z = $(zone);
+  z.ondragover = e => { e.preventDefault(); z.classList.add('over'); };
+  z.ondragleave = () => z.classList.remove('over');
+  z.ondrop = e => { e.preventDefault(); z.classList.remove('over'); if (e.dataTransfer.files[0]) handler(e.dataTransfer.files[0]); };
+}
+dropZone('dropImg', 'fileImg', 'pickImg', loadImageFile);
+
+// ---------- STL ----------
+function loadStl(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      stlTris = E.parseSTL(r.result); stlShapeCache = null;
+      let z0 = Infinity, z1 = -Infinity; for (let i = 2; i < stlTris.length; i += 3) { z0 = Math.min(z0, stlTris[i]); z1 = Math.max(z1, stlTris[i]); }
+      S.model.stlName = file.name; S.model.stlHeight = Math.round((z1 - z0) * 10) / 10; syncAll();
+      $('stlInfo').textContent = `${file.name}: ${(stlTris.length / 9).toLocaleString()} triangles, ${S.model.stlHeight} mm tall. The outer surface becomes the woven wall.`;
+      S.model.src = 'stl'; paintModel(); $('cupFields').hidden = true; $('stlBox').hidden = false;
+      S.place.patternZ = Math.round(S.model.stlHeight / 2); syncAll(); changed();
+    } catch (e) { toast('Could not read that STL: ' + e.message); }
+  };
+  r.readAsArrayBuffer(file);
+}
+dropZone('dropStl', 'fileStl', 'pickStl', loadStl);
+
+function currentShape() {
+  if (S.model.src === 'stl' && stlTris) {
+    const key = S.model.stlHeight + '|' + S.model.orient;
+    if (!stlShapeCache || stlShapeCache.key !== key) {
+      let z0 = Infinity, z1 = -Infinity; for (let i = 2; i < stlTris.length; i += 3) { z0 = Math.min(z0, stlTris[i]); z1 = Math.max(z1, stlTris[i]); }
+      stlShapeCache = { key, shape: E.stlShape(stlTris, { scale: S.model.stlHeight / (z1 - z0) }) };
+    }
+    return stlShapeCache.shape;
+  }
+  return E.cupShape(S.model);
+}
+const shapeH = () => S.model.src === 'stl' && stlTris ? S.model.stlHeight : S.model.height;
+
+// ---------- pattern editor ----------
+let paintSlot = 1, undoStack = [];
+function pushUndo() { undoStack.push(JSON.stringify(S.pattern)); if (undoStack.length > 60) undoStack.shift(); }
+$('undo').onclick = () => { if (undoStack.length) { S.pattern = JSON.parse(undoStack.pop()); drawEditor(); changed(); } };
+function renderEtools() {
+  $('etools').innerHTML = S.colour.slots.map((s, i) => `<button class="swatch" style="background:${esc(s.hex)}" data-s="${i + 1}" aria-pressed="${paintSlot === i + 1}" aria-label="Paint with slot ${i + 1}">${i + 1}</button>`).join('') + `<button class="swatch erase" data-s="0" aria-pressed="${paintSlot === 0}" aria-label="Eraser">⌫</button><span class="hint" style="margin:0 0 0 6px">Paint slot ${paintSlot || 'eraser'}</span>`;
+  $('etools').querySelectorAll('[data-s]').forEach(b => b.onclick = () => { paintSlot = +b.dataset.s; S.lastConvSlot = paintSlot || S.lastConvSlot; renderEtools(); });
+}
+function drawEditor() {
+  const p = S.pattern, cv = $('grid'), pane = $('editorPane');
+  const avail = Math.max(240, (pane.clientWidth || 700) - 30), cell = Math.max(8, Math.min(34, Math.floor(avail / p.cols)));
+  cv.width = p.cols * cell; cv.height = p.rows * cell; cv.dataset.cell = cell;
+  const c = cv.getContext('2d'); c.fillStyle = '#ffffff'; c.fillRect(0, 0, cv.width, cv.height);
+  c.strokeStyle = '#8882'; c.lineWidth = 1;
+  for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) {
+    c.strokeRect(i * cell + .5, j * cell + .5, cell - 1, cell - 1);
+    const v = p.data[j * p.cols + i];
+    if (v) { c.fillStyle = S.colour.slots[v - 1].hex; c.beginPath(); c.arc((i + .5) * cell, (j + .5) * cell, cell * 0.4, 0, 7); c.fill(); c.strokeStyle = '#0004'; c.stroke(); c.strokeStyle = '#8882'; }
+  }
+  $('eCols').value = p.cols; $('eRows').value = p.rows;
+  if (!$('convBox').hidden) drawThumb($('patThumb'), p);
+  patInfo();
+}
+let painting = false;
+function paintAt(e) {
+  const cv = $('grid'), r = cv.getBoundingClientRect(), cell = cv.width / S.pattern.cols * (r.width / cv.width);
+  const i = Math.floor((e.clientX - r.left) / cell), j = Math.floor((e.clientY - r.top) / (r.height / S.pattern.rows));
+  if (i < 0 || j < 0 || i >= S.pattern.cols || j >= S.pattern.rows) return;
+  const k = j * S.pattern.cols + i; if (S.pattern.data[k] === paintSlot) return;
+  S.pattern.data[k] = paintSlot; drawEditor(); changed();
+}
+$('grid').onpointerdown = e => { painting = true; pushUndo(); $('grid').setPointerCapture(e.pointerId); paintAt(e); };
+$('grid').onpointermove = e => { if (painting) paintAt(e); };
+$('grid').onpointerup = $('grid').onpointercancel = () => painting = false;
+const mutate = fn => { pushUndo(); fn(S.pattern); drawEditor(); changed(); };
+$('clearP').onclick = () => mutate(p => p.data.fill(0));
+$('invP').onclick = () => mutate(p => { p.data = p.data.map(v => v ? 0 : (paintSlot || 1)); });
+$('flipH').onclick = () => mutate(p => { const d = []; for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) d.push(p.data[j * p.cols + p.cols - 1 - i]); p.data = d; });
+$('flipV').onclick = () => mutate(p => { const d = []; for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) d.push(p.data[(p.rows - 1 - j) * p.cols + i]); p.data = d; });
+$('applySize').onclick = () => mutate(p => {
+  const nc = Math.max(2, Math.min(200, +$('eCols').value | 0)), nr = Math.max(2, Math.min(200, +$('eRows').value | 0)), d = new Array(nc * nr).fill(0);
+  const oc = Math.floor((nc - p.cols) / 2), or = Math.floor((nr - p.rows) / 2);
+  for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) { const ni = i + oc, nj = j + or; if (ni >= 0 && nj >= 0 && ni < nc && nj < nr) d[nj * nc + ni] = p.data[j * p.cols + i]; }
+  Object.assign(p, { cols: nc, rows: nr, data: d });
+});
+function patInfo() {
+  const p = S.pattern, n = p.data.filter(Boolean).length;
+  $('patInfo').textContent = `${p.cols} × ${p.rows} grid · ${n} beads · ${(p.cols * S.place.pitchH).toFixed(0)} × ${(p.rows * S.place.pitchV).toFixed(0)} mm on the wall`;
+}
+
+// tabs
+function tab(ed) {
+  $('tab3d').setAttribute('aria-selected', String(!ed)); $('tabEd').setAttribute('aria-selected', String(ed));
+  $('viewPane').style.display = ed ? 'none' : 'block'; $('editorPane').style.display = ed ? 'block' : 'none';
+  if (ed) { renderEtools(); drawEditor(); } else resize();
+}
+$('tab3d').onclick = () => tab(false); $('tabEd').onclick = () => tab(true); $('openEditor').onclick = () => tab(true);
+
+// ---------- three.js preview ----------
+let R3 = null;
+function initGL() {
+  if (!window.THREE) { $('badge').textContent = '3D preview unavailable (three.js did not load)'; return; }
+  const canvas = $('gl'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, 1, 3000);
+  cam.up.set(0, 0, 1); cam.position.set(190, -230, 150);
+  const ctl = THREE.OrbitControls ? new THREE.OrbitControls(cam, canvas) : null;
+  if (ctl) { ctl.enableDamping = true; ctl.target.set(0, 0, 35); }
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f96, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 0.85); key.position.set(-120, -160, 220); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.35); rim.position.set(160, 120, 80); scene.add(rim);
+  const bed = new THREE.Mesh(new THREE.PlaneGeometry(256, 256), new THREE.MeshStandardMaterial({ color: 0x2b2f34, roughness: 0.9 }));
+  bed.position.z = -0.05; scene.add(bed);
+  const grid = new THREE.GridHelper(256, 16, 0x4a5058, 0x3a3f45); grid.rotation.x = Math.PI / 2; scene.add(grid);
+  const group = new THREE.Group(); scene.add(group);
+  R3 = { renderer, scene, cam, ctl, group, bed, grid };
+  const loop = () => { requestAnimationFrame(loop); if (ctl) ctl.update(); renderer.render(scene, cam); };
+  loop(); resize();
+}
+function resize() {
+  if (!R3) return; const el = $('viewPane'), w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
+  R3.renderer.setSize(w, h, false); R3.cam.aspect = w / h; R3.cam.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe($('viewPane'));
+function buildPreview(res) {
+  if (!R3) return;
+  const { group } = R3;
+  while (group.children.length) { const o = group.children.pop(); o.geometry && o.geometry.dispose(); o.material && o.material.dispose(); }
+  const pv = res.preview, N = pv.N, L = pv.rings.length;
+  const bandSlot = li => { let s = 1; const z = pv.rings[li][2]; for (const b of S.colour.bands) if (z >= b.z) s = b.slot; return s; };
+  const pos = new Float32Array(L * N * 3), col = new Float32Array(L * N * 3), tmp = new THREE.Color();
+  for (let li = 0; li < L; li++) { pos.set(pv.rings[li], li * N * 3); tmp.set(S.colour.slots[bandSlot(li) - 1].hex); for (let k = 0; k < N; k++) col.set([tmp.r, tmp.g, tmp.b], (li * N + k) * 3); }
+  const idx = new Uint32Array((L - 1) * N * 6); let q = 0;
+  for (let li = 0; li < L - 1; li++) for (let k = 0; k < N; k++) {
+    const a = li * N + k, b = li * N + (k + 1) % N, c = a + N, d = b + N;
+    idx[q++] = a; idx[q++] = b; idx[q++] = d; idx[q++] = a; idx[q++] = d; idx[q++] = c;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+  group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide })));
+  // base disc
+  const r0 = pv.rings[0]; let rr = 0; for (let k = 0; k < N; k++) rr += Math.hypot(r0[k * 3], r0[k * 3 + 1]); rr /= N;
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(rr, 96), new THREE.MeshStandardMaterial({ color: S.colour.slots[0].hex, roughness: 0.7 })); disc.position.z = 0.02; group.add(disc);
+  // beads
+  const nb = pv.beads.length / 5;
+  if (nb) {
+    const sg = new THREE.SphereGeometry(0.5, 14, 10), sm = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0 });
+    const inst = new THREE.InstancedMesh(sg, sm, nb), m4 = new THREE.Matrix4(), cl = new THREE.Color();
+    for (let i = 0; i < nb; i++) {
+      const [x, y, z, d, slot] = pv.beads.slice(i * 5, i * 5 + 5);
+      const ang = Math.atan2(y, x);
+      m4.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), ang), new THREE.Vector3(d * 0.85, d, d * 1.05));
+      inst.setMatrixAt(i, m4); inst.setColorAt(i, cl.set(S.colour.slots[slot - 1].hex));
+    }
+    inst.instanceMatrix.needsUpdate = true; if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    group.add(inst);
+  }
+  const pr = E.PRINTERS[S.print.printer];
+  R3.bed.geometry.dispose(); R3.bed.geometry = new THREE.PlaneGeometry(pr.bed[0], pr.bed[1]);
+  if (!buildPreview.fitted || buildPreview.fitted !== S.model.src + shapeH()) {
+    const H = res.stats.height; buildPreview.fitted = S.model.src + shapeH();
+    if (R3.ctl) R3.ctl.target.set(0, 0, H * 0.5);
+    const dist = Math.max(H, res.stats.width) * 2.3; R3.cam.position.set(dist * 0.62, -dist * 0.75, H * 0.5 + dist * 0.42);
+  }
+  $('badge').textContent = `${res.stats.beads} beads · ${res.stats.layers} layers · knit ${res.stats.nWaves} waves/round`;
+  if (S.bead.calibration) { $('legend').hidden = false; $('legend').textContent = 'Calibration: rings = bead size (small → large, bottom → top); quarters A–D anticlockwise from the 2-bead gap = pause time.'; }
+  else if (S.colour.beadMode === 'single' && S.pattern.data.some(v => v > 1)) {
+    $('legend').hidden = false;
+    $('legend').textContent = 'Your pattern uses more than one colour. Beads are shown and exported in the wall filament. Switch to Multi-colour (AMS) in section 6 to print the colours.';
+  } else $('legend').hidden = true;
+}
+
+// ---------- generate ----------
+function cfg() {
+  const zones = [];
+  if (S.wall.ribsH > 0) zones.push({ from: 0, to: S.wall.ribsH, type: 'ribs', amp: S.wall.ribsAmp, len: S.wall.ribsLen, shift: 0.12 });
+  if (S.wall.smoothTop > 0) zones.push({ from: shapeH() - S.wall.smoothTop, to: 9999, type: 'smooth' });
+  const mat = S.material, g = gcodeStore[pkey()] || {};
+  return {
+    shape: currentShape(), printer: S.print.printer, material: mat.key,
+    materialOverride: { nozzle: mat.nozzle, bed: mat.bed, fan: mat.fan, maxFlow: mat.maxFlow, retract: mat.retract },
+    nozzle: S.print.nozzle, layerH: S.print.layerH, firstLayerH: S.print.firstLayerH, lineWidth: S.print.lineWidth, flow: S.print.flow,
+    bottomLayers: S.print.bottomLayers, wallSpeed: S.print.wallSpeed, firstSpeed: S.print.firstSpeed, travelSpeed: S.print.travelSpeed, minLayerTime: S.print.minLayerTime,
+    purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
+    waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, zones,
+    pattern: { cols: S.pattern.cols, rows: S.pattern.rows, data: Uint8Array.from(S.pattern.data) },
+    ...S.place, ...S.bead, calib: S.bead.calib, jobName: S.name, beadColourMode: S.colour.beadMode,
+    bands: S.colour.bands.map(b => ({ z: b.z, slot: b.slot, label: S.colour.slots[b.slot - 1].name })),
+    startGcode: g.start || null, endGcode: g.end || null,
+  };
+}
+function stats(res) {
+  const s = res.stats, h = Math.floor(s.minutes / 60), m = Math.round(s.minutes % 60);
+  $('stats').innerHTML = `<span>Time <b>${h ? h + ' h ' : ''}${m} min</b></span><span>Filament <b>${s.grams.toFixed(0)} g</b></span><span>Size <b>${s.width.toFixed(0)} × ${s.height.toFixed(0)} mm</b></span><span>Fits <b>${s.beadsAround} × ${s.rowsUp}</b> beads</span>`;
+}
+function checks(res) {
+  const lv = { bad: 0, warn: 1, info: 2 };
+  const list = res.warnings.slice().sort((a, b) => lv[a.lvl] - lv[b.lvl]);
+  const bad = list.some(w => w.lvl === 'bad');
+  const head = bad ? `<b class="lv-bad">Fix before printing</b>` : list.some(w => w.lvl === 'warn') ? `<b class="lv-warn">Printable, with notes</b>` : `<b class="lv-ok">All checks passed</b>`;
+  const pr = E.PRINTERS[S.print.printer];
+  const noStart = !E.profile(S.print.printer, S.print.nozzle) && !(gcodeStore[pkey()] || {}).start
+    ? `<li class="lv-warn">No profile for the ${esc(pr.name)} with this nozzle — the generic start block will not home or prime a Bambu printer correctly.</li>` : '';
+  const first = noStart + `<li class="lv-info">Print the calibration cup once for each printer + material; bead size and pause are starting values until you do.</li>`;
+  $('checks').innerHTML = `${head} <span class="hint">· generated in ${res.stats.ms} ms</span><ul>${list.map(w => `<li class="lv-${w.lvl}">${esc(w.msg)}</li>`).join('')}${S.bead.calibration ? noStart : first}</ul>`;
+}
+let timer = null;
+function save() { S.name = $('jobName').value; store.set('state', S); }
+function changed(fast) {
+  save(); patInfo(); calibTable();
+  $('busy').style.display = 'block';
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    try { lastResult = E.generate(cfg()); buildPreview(lastResult); stats(lastResult); checks(lastResult); }
+    catch (e) { $('checks').innerHTML = `<b class="lv-bad">Could not generate:</b> ${esc(e.message)}`; console.error(e); }
+    $('busy').style.display = 'none';
+  }, fast ? 60 : 220);
+}
+
+// ---------- export ----------
+let downloads = null;
+const inClaude = !!(window.claude && claude.use);
+if (inClaude) claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
+// Outside Claude (e.g. GitHub Pages) a plain link download works, so files keep their real extension.
+const directSave = { save: async ({ filename, data }) => {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data]));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000); return { status: 'saved' };
+} };
+const saver = () => downloads || (inClaude ? null : directSave);
+function thumbs() {           // 512 iso, 128 small, 512 top — transparent, object only, like Bambu's
+  if (!R3 || !window.THREE) return {};
+  const { renderer, scene, group, bed, grid } = R3, cv = renderer.domElement;
+  const prevPR = renderer.getPixelRatio(), dec = u => { const b = atob(u.split(',')[1]); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+  bed.visible = grid.visible = false; renderer.setPixelRatio(1);
+  const box = new THREE.Box3().setFromObject(group), c = box.getCenter(new THREE.Vector3()), d = box.getSize(new THREE.Vector3()).length();
+  const iso = new THREE.PerspectiveCamera(30, 1, 1, 5000); iso.up.set(0, 0, 1); iso.position.set(c.x + d * 1.05, c.y - d * 1.3, c.z + d * 0.95); iso.lookAt(c);
+  const top = new THREE.OrthographicCamera(-128, 128, 128, -128, 1, 3000); top.position.set(0, 0, 1000); top.up.set(0, 1, 0); top.lookAt(0, 0, 0);
+  const shot = (cam, sz) => { renderer.setSize(sz, sz, false); renderer.render(scene, cam); return dec(cv.toDataURL('image/png')); };
+  const out = { plate: shot(iso, 512), small: shot(iso, 128), top: shot(top, 512) };
+  bed.visible = grid.visible = true; renderer.setPixelRatio(prevPR); resize();
+  return out;
+}
+$('exportBtn').onclick = async () => {
+  if (!lastResult) return;
+  if (!saver()) { toast('Downloads are not available in this view. Open the page in claude.ai in a browser to export.'); return; }
+  if (lastResult.warnings.some(w => w.lvl === 'bad')) toast('Heads up: there are red checks. Exporting anyway.');
+  const name = ($('jobName').value || 'bead-print').replace(/[^a-z0-9_-]+/gi, '-');
+  $('exportBtn').disabled = true; $('exportBtn').textContent = 'Building…';
+  try {
+    const c = cfg(), first = E.generate(c), res = E.generate({ ...c, estTotal: first.stats.minutes * 60 }), enc = new TextEncoder();
+    let blob, fname, note;
+    if (S.print.format === '3mf') {
+      const pack = await E.gcode3mf(res, c, thumbs());
+      if (!pack) { toast('No Bambu profile for this printer and nozzle, so a .gcode.3mf cannot be built. Export plain G-code instead.'); return; }
+      blob = await E.zip(pack.files);
+      if (downloads) { fname = name + '.gcode.3mf.zip'; note = 'Saved. Delete ".zip" from the file name, then open the .gcode.3mf in Bambu Studio.'; }
+      else { fname = name + '.gcode.3mf'; note = 'Saved. Open the .gcode.3mf in Bambu Studio, or send it to the printer.'; }
+    } else {
+      if (downloads) { blob = await E.zip([{ name: name + '.gcode', data: enc.encode(res.gcode) }]); fname = name + '.zip'; note = 'Saved. Unzip and open the .gcode in Bambu Studio or Orca.'; }
+      else { blob = new Blob([res.gcode], { type: 'text/plain' }); fname = name + '.gcode'; note = 'Saved. Open the .gcode in Bambu Studio or Orca.'; }
+    }
+    await saver().save({ filename: fname, data: blob }); toast(note, 8000);
+  } catch (e) { toast(e && e.code === 'declined' ? 'Export cancelled.' : 'Export failed: ' + ((e && e.message) || 'unavailable')); }
+  finally { $('exportBtn').disabled = false; $('exportBtn').textContent = 'Export'; }
+};
+
+// ---------- presets ----------
+let presets = store.get('presets', []);
+function renderPresets() {
+  $('plist').innerHTML = presets.length ? presets.map((p, i) => `<li><span>${esc(p.name)}</span><button class="btn small" data-l="${i}">Load</button><button class="btn small" data-d="${i}" aria-label="Delete preset">×</button></li>`).join('') : '<li><span class="hint">No presets yet.</span></li>';
+  $('plist').querySelectorAll('[data-l]').forEach(b => b.onclick = () => { applyState(clone(presets[b.dataset.l].state)); toast('Preset loaded'); });
+  $('plist').querySelectorAll('[data-d]').forEach(b => b.onclick = () => { presets.splice(+b.dataset.d, 1); store.set('presets', presets); renderPresets(); });
+}
+$('savePreset').onclick = () => { const n = $('presetName').value.trim() || $('jobName').value; presets.push({ name: n, state: clone(S) }); store.set('presets', presets); renderPresets(); toast('Preset saved in this browser'); };
+$('expPresets').onclick = async () => {
+  if (!saver()) { toast('Downloads are not available in this view.'); return; }
+  try { await saver().save({ filename: 'fasthaus-bead-presets.json', data: JSON.stringify(presets, null, 1) }); } catch (e) { if (e && e.code !== 'declined') toast('Export failed'); }
+};
+$('impPresets').onclick = () => $('filePresets').click();
+$('filePresets').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const arr = JSON.parse(t); if (Array.isArray(arr)) { presets = presets.concat(arr.filter(p => p && p.name && p.state)); store.set('presets', presets); renderPresets(); toast('Presets imported'); } }).catch(() => toast('Not a presets file')); e.target.value = ''; };
+function applyState(st) {
+  for (const k of Object.keys(DEF)) if (st[k] !== undefined) S[k] = typeof DEF[k] === 'object' && !Array.isArray(DEF[k]) ? Object.assign(clone(DEF[k]), st[k]) : st[k];
+  if (S.model.src === 'stl' && !stlTris) S.model.src = 'cup';
+  initControls();
+}
+$('jobName').oninput = save;
+
+function initControls() {
+  syncAll(); renderSlots(); renderBands(); renderPresets(); calibTable(); loadGcodeText();
+  if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
+  renderNozzles(); applyProfileTemps(true);
+  paintBeadMode(); beadModeHint(); $('printerSel').value = S.print.printer; $('fmtSel').value = S.print.format || '3mf'; fmtHint(); $('matSel').value = S.material.key;
+  $('calibChk').checked = S.bead.calibration; $('calibBox').hidden = !S.bead.calibration;
+  if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
+  if (S.model.src === 'stl' && !stlTris) S.model.src = 'cup';
+  paintModel(); $('cupFields').hidden = S.model.src !== 'cup'; $('stlBox').hidden = S.model.src !== 'stl';
+  $('jobName').value = S.name || 'bead-print';
+  changed(true);
+}
+initGL();
+$('checks').textContent = 'Loading your printer profiles…';
+fetch('templates.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  .then(t => { E.setTemplates(t); initControls(); })
+  .catch(err => { $('checks').innerHTML = '<b class="lv-bad">Printer profiles did not load</b> (' + esc(err.message) + '). Exports will use generic start code.'; initControls(); });
+}
+</script>
+</body>
+</html>
