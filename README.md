@@ -9,7 +9,7 @@
 - **Model:** use the built-in cup generator, or import an STL shell (cups, vases, lamp shades).
 - **Wall:** a woven wave texture with a ribbed bottom band and a smooth rim band.
 - **Beads:** set size, spacing, pause after each bead, and an anti-tail lift.
-- **Varied bead sizes (new, the default for imports):** imported images use varied sizes automatically. Pixel art is redrawn without its grid and smoothed, then sized like a logo. Logos get *Shape* and photos/halftones get *Tone*, chosen from the image. You can switch between Equal, Shape and Tone in either mode: *Shape* (bead size follows the room to the edge of each colour area, so tips taper, wide areas fill and colours stay separate; for logos and pixel art) or *Tone* (darker = bigger bead, like a halftone; for photos). Beads sit on a finer, optionally staggered grid, sized between a smallest and largest bead. Smaller beads use less plastic and pause for less time. A calibration cup prints a grid of bead sizes and pause times so you can choose settings.
+- **Varied bead sizes (default for imports):** imported images are turned into *Halftone* beads on a square grid, sized to fit the wall: full beads inside the shape, smaller beads where the outline only partly covers a bead, and darker = bigger in photos. Pixel art is redrawn without its grid first. *Shape* (size follows the room to each colour area's edge) and *Equal* are still available, and so is a staggered grid. Smaller beads use less plastic and pause for less time.
 - **Colour:** beads in the wall filament, or real AMS changes for multi-colour beads. Bead colours are read from the uploaded image (up to 3) and fill slots 2–4 automatically; a colour that matches the wall prints with slot 1. Each sample motif loads its own palette. Colour bands change the wall colour at set heights.
 - **Export:** a Bambu `.gcode.3mf` that opens straight into Preview in Bambu Studio, or plain `.gcode`.
 
@@ -22,7 +22,7 @@
 The start/end code, filament-change sequences and `.gcode.3mf` structure come from real Bambu Studio 02.08 exports for these printers.
 
 ## Sample motifs
-Built-in samples, all with varied bead sizes (1.2–1.9 mm on a staggered 2 mm grid): **UAE flag** (default; white wall with red, green and black beads), **Palm** (from the Fasthaus palm logo), Camel, Dallah, Falcon, Wind tower, Sun, Dhow and Sadu band (Sand wall, Sadu red, Palm green, Dallah gold).
+Built-in samples, printed as halftone beads (full beads inside the shape, smaller beads only where the outline cuts through) on a 2 mm grid: **UAE flag** (default; white wall with red, green and black beads), **Palm** (from the Fasthaus palm logo), **Camel**, **Falcon**, **Dallah**, **Wind tower**, **Sun**, **Dhow** and **Sadu band** (one colour on a Sand wall).
 
 ![Samples](assets/samples.png)
 
