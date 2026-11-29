@@ -8,7 +8,8 @@
 - **Pattern:** upload pixel art (1 pixel = 1 bead), or convert any photo or logo. Pixel grids in screenshots are detected automatically. You can then paint and edit the pixels.
 - **Model:** use the built-in cup generator, or import an STL shell (cups, vases, lamp shades).
 - **Wall:** a woven wave texture with a ribbed bottom band and a smooth rim band.
-- **Beads:** set size, spacing, pause after each bead, and an anti-tail lift. A calibration cup prints a grid of bead sizes and pause times so you can choose settings.
+- **Beads:** set size, spacing, pause after each bead, and an anti-tail lift.
+- **Varied bead sizes (new):** in Photo / logo mode choose *Shape* (bead size follows the room to the shape's edge, so tips taper and wide areas fill; for logos) or *Tone* (darker = bigger bead, like a halftone; for photos). Beads sit on a finer, optionally staggered grid, sized between a smallest and largest bead. Smaller beads use less plastic and pause for less time. A calibration cup prints a grid of bead sizes and pause times so you can choose settings.
 - **Colour:** beads in the wall filament, or real AMS changes for multi-colour beads. Bead colours are read from the uploaded image (up to 3) and fill slots 2–4 automatically; a colour that matches the wall prints with slot 1. Each sample motif loads its own palette. Colour bands change the wall colour at set heights.
 - **Export:** a Bambu `.gcode.3mf` that opens straight into Preview in Bambu Studio, or plain `.gcode`.
 
@@ -21,7 +22,7 @@
 The start/end code, filament-change sequences and `.gcode.3mf` structure come from real Bambu Studio 02.08 exports for these printers.
 
 ## Sample motifs
-Eight UAE pixel motifs come built in: Palm, Camel, Dallah, Falcon, Wind tower, Sun, Dhow and Sadu band. Each is 15 beads tall or less and uses the default palette: Sand (wall), Sadu red, Palm green and Dallah gold.
+Built-in samples: **UAE flag** (default; white wall with red, green and black beads), **Palm** (made from the Fasthaus palm logo with varied bead sizes, 1.2–1.9 mm), and the pixel motifs Camel, Dallah, Falcon, Wind tower, Sun, Dhow and Sadu band (Sand wall, Sadu red, Palm green, Dallah gold).
 
 ![UAE motifs](assets/uae-motifs.png)
 
@@ -33,7 +34,7 @@ Settings, presets and any pasted start code are saved only in your own browser.
 ## Files
 - `index.html`: the whole app (three.js is loaded from cdnjs and jsDelivr)
 - `templates.json`: printer profiles taken from Bambu Studio exports
-- `assets/`: Fasthaus logo, logomark and the motif preview sheet
+- `assets/`: Fasthaus logo, logomark, the motif preview sheet and the bead-size blueprint
 
 ---
 Made for [Fasthaus](https://www.fasthaus.ae).
