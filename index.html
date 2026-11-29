@@ -44,6 +44,9 @@ details{border-bottom:1px solid var(--line);padding:4px 0}
 summary{cursor:pointer;font-weight:700;padding:10px 2px;list-style:none;display:flex;justify-content:space-between;align-items:center}
 summary::after{content:'+';color:var(--mute);font-weight:500}
 details[open]>summary::after{content:'–'}
+summary .rst{margin-left:auto;margin-right:10px;font:600 12px/1 inherit;font-family:inherit;color:var(--mute);background:none;border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer}
+summary .rst:hover{color:var(--acc-ink);background:var(--acc);border-color:var(--acc)}
+.toast button{margin-left:12px;font:700 13px/1 inherit;font-family:inherit;color:var(--acc);background:none;border:0;cursor:pointer;text-decoration:underline}
 .hint{color:var(--mute);font-size:13px;margin:2px 0 10px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 168px;gap:8px;align-items:center;margin:6px 0}
 .row label{font-size:13.5px}
@@ -1290,7 +1293,11 @@ if (typeof module !== 'undefined') module.exports = BeadEngine;
 {
 const E = BeadEngine, $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const toast = (m, ms = 3200) => { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); };
+const toast = (m, ms = 3200, act) => {
+  const t = $('toast'); t.textContent = m;
+  if (act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = act.label; b.onclick = () => { t.style.display = 'none'; act.fn(); }; t.append(b); }
+  t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms);
+};
 const store = { get(k, d) { try { const v = localStorage.getItem('fbl:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('fbl:' + k, JSON.stringify(v)); } catch (e) {} } };
 
 
@@ -2037,6 +2044,29 @@ function applyState(st) {
 }
 $('jobName').oninput = save;
 
+// ---------- per-section reset ----------
+// Each section goes back to its defaults; the printer and nozzle you chose are kept, and their presets are applied again.
+const SECTIONS = [
+  ['1 · Pattern', 'Pattern', () => { S.pattern = clone(DEF.pattern); S.name = DEF.name; srcImg = null; $('convBox').hidden = true; S.place.scale = 100; fitSpacing(); }],
+  ['2 · Model', 'Model', () => { S.model = clone(DEF.model); }],
+  ['3 · Placement', 'Placement', () => { S.place = clone(DEF.place); fitSpacing(); }],
+  ['4 · Wall texture', 'Wall texture', () => { const pz = NOZZLE_PRESETS[S.print.nozzle]; S.wall = Object.assign(clone(DEF.wall), pz ? pz.wall : {}); }],
+  ['5 · Beads', 'Beads', () => { const pz = NOZZLE_PRESETS[S.print.nozzle]; S.bead = clone(DEF.bead); if (pz) { Object.assign(S.bead, pz.bead); Object.assign(S.bead.calib, pz.calib); } }],
+  ['6 · Colour', 'Colour', () => { S.colour = clone(DEF.colour); }],
+  ['7 · Printer & material', 'Printer & material', () => { const keep = { printer: S.print.printer, format: S.print.format, nozzle: S.print.nozzle }; S.print = Object.assign(clone(DEF.print), keep); S.material = clone(DEF.material); applyNozzle(S.print.nozzle, true); }],
+];
+function resetSection(i) {
+  const before = clone(S), [, name, fn] = SECTIONS[i];
+  fn(); initControls(); drawEditor();
+  toast(`${name} reset to defaults.`, 6000, { label: 'Undo', fn: () => { applyState(before); drawEditor(); toast(`${name} restored.`); } });
+}
+document.querySelectorAll('#rail > details > summary').forEach(sm => {
+  const i = SECTIONS.findIndex(s => sm.textContent.trim() === s[0]); if (i < 0) return;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'rst'; b.textContent = 'Reset';
+  b.title = `Reset ${SECTIONS[i][1]} to its defaults`; b.setAttribute('aria-label', b.title);
+  b.onclick = e => { e.preventDefault(); e.stopPropagation(); resetSection(i); };
+  sm.append(b);
+});
 function initControls() {
   syncAll(); renderSlots(); renderBands(); renderPresets(); calibTable(); loadGcodeText();
   if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
