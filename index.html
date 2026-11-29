@@ -807,6 +807,8 @@ M84
       const near = P.stagger ? Math.min(S.pitchH, Math.hypot(S.pitchH / 2, S.pitchV)) : Math.min(S.pitchH, S.pitchV);
       if (!S.calibration && near < big * 0.9) W('warn', `Beads ${big.toFixed(1)} mm wide sit ${near.toFixed(1)} mm apart: neighbouring beads will merge.`);
       const small = S.calibration ? (S.calib && S.calib.dMin) : sized ? S.sizeMin : S.beadD, minOk = minBead(S.nozzle);
+      const largest = S.calibration ? 0 : big, maxOk = 3 * (S.nozzle || 0.4) + 1.8; // largest bead the calibration cup tests: 0.4 → 3.0, 0.6 → 3.6, 0.8 → 4.2 mm
+      if (largest > maxOk + 1e-6) W('warn', `Largest bead ${largest.toFixed(1)} mm is above ${maxOk.toFixed(1)} mm, the biggest the calibration cup tests on a ${S.nozzle} mm nozzle. Big beads may sag or string: test one first.`);
       if (small && small < minOk - 1e-6) W('warn', `Smallest bead ${small.toFixed(1)} mm is below about ${minOk.toFixed(1)} mm, the smallest a ${S.nozzle} mm nozzle is expected to form cleanly. Check it on the calibration cup.`);
     }
     if (shape.kind === 'stl') {
@@ -1324,7 +1326,7 @@ const DEF = {
   name: 'uae-flag-cup',
   model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80 },
   pattern: toPat(SAMPLES['UAE flag']),
-  place: { scale: 100, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
+  place: { scale: 100, scaleBeads: true, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
   bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
   colour: { beadMode: 'single', slots: clone(FLAG_SLOTS), bands: [] },
@@ -1373,6 +1375,7 @@ fields('cupFields', [
 fields('stlFields', [{ p: 'model.stlHeight', l: 'Scale to height', u: 'mm', min: 20, max: 250, st: 1 }]);
 fields('placeFields', [
   { p: 'place.scale', l: 'Design scale', u: '%', min: 25, max: 300, st: 5 },
+  { p: 'place.scaleBeads', l: 'Scale beads and spacing with the design', type: 'chk' },
   { p: 'place.patternZ', l: 'Pattern centre height', u: 'mm', min: 0, max: 250, st: 0.5 },
   { p: 'place.patternAngle', l: 'Pattern angle', u: '°', min: 0, max: 359, st: 1 },
   { p: 'place.repeat', l: 'Repeat around', u: '×', min: 1, max: 12, st: 1 },
@@ -1803,9 +1806,11 @@ $('applySize').onclick = () => mutate(p => {
 // re-beaded with the halftone method on the new grid. Slots stay as they were.
 const KEY = [[230, 25, 75], [60, 180, 75], [0, 130, 200], [245, 130, 48]]; // far-apart colours, one per slot
 let scaleCache = { key: '', p: null };
+// with "scale beads" on (default) the design is zoomed: same beads, same layout; bead sizes and spacing grow or shrink with it
+const zoomK = () => S.place.scaleBeads !== false && !S.bead.calibration ? Math.max(0.1, (+S.place.scale || 100) / 100) : 1;
 function scaledPattern() {
   const p = S.pattern, sc = Math.max(10, +S.place.scale || 100);
-  if (Math.abs(sc - 100) < 0.5) return p;
+  if (Math.abs(sc - 100) < 0.5 || S.place.scaleBeads !== false) return p;
   const key = sc + '|' + S.place.pitchH + '|' + S.place.pitchV + '|' + p.cols + 'x' + p.rows + '|' + p.data.join('') + '|' + (p.size || []).join(',') + '|' + !!p.stagger;
   if (scaleCache.key === key) return scaleCache.p;
   const c = 16, ch = c * S.place.pitchV / S.place.pitchH, w = Math.ceil((p.cols + (p.stagger ? 0.5 : 0)) * c), h = Math.ceil(p.rows * ch);
@@ -1827,9 +1832,9 @@ function scaledPattern() {
 }
 function patInfo() {
   const p = scaledPattern(), n = p.data.filter(Boolean).length;
-  const sized = isSized(p), sc = Math.round(+S.place.scale || 100);
-  $('patInfo').textContent = `${p.cols} × ${p.rows} grid · ${n} beads · ${((p.cols + (p.stagger ? 0.5 : 0)) * S.place.pitchH).toFixed(0)} × ${(p.rows * S.place.pitchV).toFixed(0)} mm on the wall` +
-    (sized ? ` · beads ${S.bead.sizeMin.toFixed(1)}–${Math.max(S.bead.sizeMin, S.bead.sizeMax).toFixed(1)} mm` : '') + (p.stagger ? ' · staggered' : '') + (sc !== 100 ? ` · scaled to ${sc}% (the editor shows 100%)` : '');
+  const sized = isSized(p), sc = Math.round(+S.place.scale || 100), k = zoomK(), pH = S.place.pitchH * k, pV = S.place.pitchV * k;
+  $('patInfo').textContent = `${p.cols} × ${p.rows} grid · ${n} beads · ${((p.cols + (p.stagger ? 0.5 : 0)) * pH).toFixed(0)} × ${(p.rows * pV).toFixed(0)} mm on the wall` +
+    (sized ? ` · beads ${(S.bead.sizeMin * k).toFixed(1)}–${(Math.max(S.bead.sizeMin, S.bead.sizeMax) * k).toFixed(1)} mm` : ` · beads ${(S.bead.beadD * k).toFixed(1)} mm`) + (p.stagger ? ' · staggered' : '') + (sc !== 100 ? ` · scaled to ${sc}%` + (k === 1 ? ' (redrawn with more/fewer beads; the editor shows 100%)' : ' (beads and spacing scaled too)') : '');
   $('sizeVar').hidden = !sized; $('sizeEq').hidden = sized;
 }
 
@@ -1929,7 +1934,8 @@ function cfg() {
     purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
     waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, seamMode: S.wall.spiral === false ? 'aligned' : 'spiral', zones,
     pattern: (P => ({ cols: P.cols, rows: P.rows, data: Uint8Array.from(P.data), size: isSized(P) ? Float32Array.from(P.size) : null, stagger: !!P.stagger }))(scaledPattern()),
-    ...S.place, ...S.bead, calib: S.bead.calib, jobName: S.name, beadColourMode: S.colour.beadMode,
+    ...S.place, ...S.bead, calib: S.bead.calib,
+    ...(k => k === 1 ? {} : { pitchH: S.place.pitchH * k, pitchV: S.place.pitchV * k, beadD: S.bead.beadD * k, sizeMin: S.bead.sizeMin * k, sizeMax: S.bead.sizeMax * k, stepOut: S.bead.stepOut * k })(zoomK()), jobName: S.name, beadColourMode: S.colour.beadMode,
     bands: S.colour.bands.map(b => ({ z: b.z, slot: b.slot, label: S.colour.slots[b.slot - 1].name })),
     startGcode: g.start || null, endGcode: g.end || null,
   };
