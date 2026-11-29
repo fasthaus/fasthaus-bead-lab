@@ -876,8 +876,12 @@ M84
       fgVal[k] = v;
     }
     if (opts.colors === 'auto' && opts.bgMode !== 'alpha') { // pixel art: bead = differs from the background colour (so light colours like gold or sand count too)
-      const bgc = borderColour(img), cut = (255 - opts.threshold) * 0.35;
-      for (let k = 0; k < cols * rows; k++) { const o = k * 4; let v = Math.sqrt((px[o] - bgc[0]) ** 2 + (px[o + 1] - bgc[1]) ** 2 + (px[o + 2] - bgc[2]) ** 2) >= cut ? 255 : 0; if (opts.invert) v = 255 - v; fgVal[k] = v; }
+      // background = the colour of most cells around the edge; if no colour clearly dominates the edge (a flag, a full tile), every cell is a bead
+      const edge = new Map();
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { if (i && j && i < cols - 1 && j < rows - 1) continue; const o = (j * cols + i) * 4, key = (px[o] >> 4) + ',' + (px[o + 1] >> 4) + ',' + (px[o + 2] >> 4); const e = edge.get(key) || [0, 0, 0, 0]; e[0] += px[o]; e[1] += px[o + 1]; e[2] += px[o + 2]; e[3]++; edge.set(key, e); }
+      const tot = [...edge.values()].reduce((s, e) => s + e[3], 0), top = [...edge.values()].sort((a, b) => b[3] - a[3])[0];
+      const bgc = top && top[3] >= tot * 0.6 ? [top[0] / top[3], top[1] / top[3], top[2] / top[3]] : null, cut = (255 - opts.threshold) * 0.35;
+      for (let k = 0; k < cols * rows; k++) { const o = k * 4; let v = !bgc || Math.sqrt((px[o] - bgc[0]) ** 2 + (px[o + 1] - bgc[1]) ** 2 + (px[o + 2] - bgc[2]) ** 2) >= cut ? 255 : 0; if (opts.invert) v = 255 - v; fgVal[k] = v; }
     }
     const thr = 255 - opts.threshold;
     if (opts.dither) {
@@ -894,7 +898,7 @@ M84
     const rgb = fg.map(k => [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]]);
     let centers = [], found = 0;
     if (opts.colors === 'auto') { // pixel art: keep the colours it has
-      const r = pickColours(rgb, 3); centers = r.centers; found = r.found; fg.forEach((k, i) => data[k] = 2 + r.asg[i]);
+      const r = pickColours(rgb, 4); centers = r.centers; found = r.found; fg.forEach((k, i) => data[k] = 2 + r.asg[i]);
     } else {
       const K = Math.max(1, Math.min(3, (opts.colors | 0) || 1));
       if (K > 1 && fg.length) { // photos/logos: up to K distinct colours (fewer if the image has fewer)
@@ -934,15 +938,43 @@ M84
     const I = new Float64Array((w + 1) * (h + 1));
     for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += tone[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; } }
     const boxAvg = (cx, cy, r) => { const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h, Math.ceil(cy + r)); if (x1 <= x0 || y1 <= y0) return 0; return (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0)); };
-    // distance to the edge of the shape (chamfer 3-4), only for shape mode
-    let dist = null;
+    // shape mode: label every pixel with its colour (0 = background), optionally smooth the outlines,
+    // then measure each pixel's distance to the edge of its own colour area (chamfer 3-4)
+    let dist = null, label = null, lc = [];
+    const K = o.colors === 'auto' ? 3 : Math.max(1, Math.min(4, o.colors | 0 || 1));
     if (o.mode === 'shape') {
+      const sample = [], step = Math.max(1, Math.floor(N / 40000));
+      for (let k = 0; k < N; k += step) if (tone[k] >= cut) sample.push([d[k * 4], d[k * 4 + 1], d[k * 4 + 2]]);
+      lc = pickColours(sample, K).centers;
+      label = new Uint8Array(N);
+      for (let k = 0; k < N; k++) {
+        if (tone[k] < cut) continue;
+        const q = k * 4; let best = 0, bd = Infinity;
+        lc.forEach((c, ci) => { const dd = (d[q] - c[0]) ** 2 + (d[q + 1] - c[1]) ** 2 + (d[q + 2] - c[2]) ** 2; if (dd < bd) { bd = dd; best = ci; } });
+        label[k] = best + 1;
+      }
+      const rs = Math.round(o.smooth || 0);
+      if (rs > 0 && lc.length) { // majority vote in a box: rounds off pixel-art steps and corners
+        const W1 = w + 1, sums = lc.map((_, ci) => { const S = new Int32Array(W1 * (h + 1)); for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += label[y * w + x] === ci + 1 ? 1 : 0; S[(y + 1) * W1 + x + 1] = S[y * W1 + x + 1] + row; } } return S; });
+        const out = new Uint8Array(N);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const x0 = Math.max(0, x - rs), x1 = Math.min(w, x + rs + 1), y0 = Math.max(0, y - rs), y1 = Math.min(h, y + rs + 1), area = (x1 - x0) * (y1 - y0);
+          let best = 0, bv = 0, tot = 0;
+          sums.forEach((S, ci) => { const v = S[y1 * W1 + x1] - S[y0 * W1 + x1] - S[y1 * W1 + x0] + S[y0 * W1 + x0]; tot += v; if (v > bv) { bv = v; best = ci + 1; } });
+          out[y * w + x] = tot * 2 >= area ? best : 0;
+        }
+        label = out;
+      }
       const BIG = 1e9; dist = new Float32Array(N);
-      for (let k = 0; k < N; k++) dist[k] = tone[k] >= cut ? BIG : 0;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; if (!dist[k]) continue; let m = dist[k];
-        if (x > 0) m = Math.min(m, dist[k - 1] + 3); else m = Math.min(m, 3); if (y > 0) { m = Math.min(m, dist[k - w] + 3); if (x > 0) m = Math.min(m, dist[k - w - 1] + 4); if (x < w - 1) m = Math.min(m, dist[k - w + 1] + 4); } else m = Math.min(m, 3); dist[k] = m; }
-      for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const k = y * w + x; if (!dist[k]) continue; let m = dist[k];
-        if (x < w - 1) m = Math.min(m, dist[k + 1] + 3); else m = Math.min(m, 3); if (y < h - 1) { m = Math.min(m, dist[k + w] + 3); if (x < w - 1) m = Math.min(m, dist[k + w + 1] + 4); if (x > 0) m = Math.min(m, dist[k + w - 1] + 4); } else m = Math.min(m, 3); dist[k] = m; }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { // seeds: pixels on the border of their colour area
+        const k = y * w + x, L = label[k]; if (!L) { dist[k] = 0; continue; }
+        const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || label[k - 1] !== L || label[k + 1] !== L || label[k - w] !== L || label[k + w] !== L;
+        dist[k] = edge ? 1 : BIG;
+      }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; if (dist[k] <= 1) continue; let m = dist[k];
+        if (x > 0) m = Math.min(m, dist[k - 1] + 3); if (y > 0) { m = Math.min(m, dist[k - w] + 3); if (x > 0) m = Math.min(m, dist[k - w - 1] + 4); if (x < w - 1) m = Math.min(m, dist[k - w + 1] + 4); } dist[k] = m; }
+      for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const k = y * w + x; if (dist[k] <= 1) continue; let m = dist[k];
+        if (x < w - 1) m = Math.min(m, dist[k + 1] + 3); if (y < h - 1) { m = Math.min(m, dist[k + w] + 3); if (x < w - 1) m = Math.min(m, dist[k + w + 1] + 4); if (x > 0) m = Math.min(m, dist[k + w - 1] + 4); } dist[k] = m; }
     }
     const dMin = o.dMin, dMax = Math.max(o.dMin, o.dMax), span = Math.max(1e-6, dMax - dMin);
     const data = new Uint8Array(cols * rows), size = new Float32Array(cols * rows), pts = [], rgb = [];
@@ -960,25 +992,69 @@ M84
       if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
       const k = j * cols + i;
       if (o.mode === 'shape') {
-        if (tone[yi * w + xi] < cut) continue;
-        const room = dist[yi * w + xi] / 3 / s;     // mm to the nearest edge
+        const L = label[yi * w + xi]; if (!L) continue;
+        const room = dist[yi * w + xi] / 3 / s;     // mm to the edge of this colour area
         const dia = Math.min(dMax, Math.max(dMin, 2 * room + 0.5));
-        raw[k] = (dia - dMin) / span;
+        raw[k] = (dia - dMin) / span; data[k] = 1 + L; pts.push(k); continue;
       } else {
         const t = boxAvg(px, py, rTone); if (t < tLo + (tHi - tLo) * cut * 0.5) continue; raw[k] = t;
       }
       data[k] = 2; pts.push(k);
       // colour from the middle of the bead spot
       let r = 0, g = 0, b = 0, n = 0; const x0 = Math.max(0, Math.floor(px - rCol)), x1 = Math.min(w - 1, Math.ceil(px + rCol)), y0 = Math.max(0, Math.floor(py - rCol)), y1 = Math.min(h - 1, Math.ceil(py + rCol));
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const q = (y * w + x) * 4; if (tone[y * w + x] < cut) continue; r += d[q]; g += d[q + 1]; b += d[q + 2]; n++; }
-      if (!n) { const q = (yi * w + xi) * 4; r = d[q]; g = d[q + 1]; b = d[q + 2]; n = 1; }
+      // tone mode: the bead takes the strongest colour in its spot (the ink), not a blend with the background
+      let bt = -1, bq = (yi * w + xi) * 4; const R2 = Math.ceil(rTone);
+      for (let y = Math.max(0, Math.floor(py - R2)); y < Math.min(h, Math.ceil(py + R2)); y++) for (let x = Math.max(0, Math.floor(px - R2)); x < Math.min(w, Math.ceil(px + R2)); x++) { const tv = tone[y * w + x]; if (tv > bt) { bt = tv; bq = (y * w + x) * 4; } }
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const q = (y * w + x) * 4; if (tone[y * w + x] < bt * 0.85) continue; r += d[q]; g += d[q + 1]; b += d[q + 2]; n++; }
+      if (!n) { r = d[bq]; g = d[bq + 1]; b = d[bq + 2]; n = 1; }
       rgb.push([r / n, g / n, b / n]);
     }
     if (o.mode === 'tone') { const lo = tLo + (tHi - tLo) * cut * 0.5; for (const k of pts) raw[k] = (raw[k] - lo) / Math.max(1e-6, tHi - lo); }
     for (const k of pts) size[k] = Math.round(Math.max(0, Math.min(1, raw[k])) * 100) / 100;
-    const K = o.colors === 'auto' ? 3 : Math.max(1, Math.min(3, o.colors | 0 || 1));
+    if (o.mode === 'shape') return { cols, rows, data, size: Array.from(size), stagger: !!o.stagger, centers: lc.map(toHex), found: lc.length };
     const pc = pickColours(rgb, K); pts.forEach((k, i) => data[k] = 2 + pc.asg[i]);
     return { cols, rows, data, size: Array.from(size), stagger: !!o.stagger, centers: pc.centers.map(toHex), found: pc.found };
+  }
+
+
+  // pixel grid from the repeating spacing of colour changes (works for coloured cells, white cells and thin grid lines)
+  function detectPeriod(img) {
+    const { width: w, height: h, data: d } = img;
+    const prof = (len, other, at) => { // summed colour change across each line position
+      const g = new Float64Array(len);
+      for (let o = 0; o < other; o += Math.max(1, (other / 300) | 0)) for (let i = 1; i < len; i++) { const a = at(i, o), b = at(i - 1, o); g[i] += Math.abs(d[a] - d[b]) + Math.abs(d[a + 1] - d[b + 1]) + Math.abs(d[a + 2] - d[b + 2]); }
+      const m = g.reduce((s, v) => s + v, 0) / len; return g.map(v => v - m);
+    };
+    const period = g => {
+      const n = g.length, ac = [];
+      for (let L = 4; L <= Math.min(n / 3, 120); L++) { let s = 0, a = 0, b = 0; for (let i = L; i < n; i++) { s += g[i] * g[i - L]; a += g[i] * g[i]; b += g[i - L] * g[i - L]; } ac[L] = s / Math.sqrt(a * b || 1); }
+      let best = 0; for (let L = 4; L < ac.length; L++) if (ac[L] > best) best = ac[L];
+      if (best < 0.3) return null;
+      for (let L = 4; L < ac.length; L++) if (ac[L] >= best * 0.85 && ac[L] >= (ac[L - 1] || 0) && ac[L] >= (ac[L + 1] || 0)) return { L, strength: ac[L] };
+      return null;
+    };
+    const px = period(prof(w, h, (x, y) => (y * w + x) * 4)), py = period(prof(h, w, (y, x) => (y * w + x) * 4));
+    if (!px || !py) return null;
+    const cols = Math.round(w / px.L), rows = Math.round(h / py.L);
+    if (cols < 3 || rows < 3 || Math.abs(w / cols / (h / rows) - 1) > 0.25) return null; // cells should be roughly square
+    // pixel art cells are one flat colour in the middle; halftone dots and photos are not
+    let flat = 0, n = 0; const cw = w / cols, ch = h / rows;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const x0 = Math.round((i + 0.3) * cw), x1 = Math.round((i + 0.7) * cw), y0 = Math.round((j + 0.3) * ch), y1 = Math.round((j + 0.7) * ch);
+      let s = 0, s2 = 0, c = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { if (x >= w || y >= h) continue; const q = (y * w + x) * 4, L = 0.299 * d[q] + 0.587 * d[q + 1] + 0.114 * d[q + 2]; s += L; s2 += L * L; c++; }
+      if (!c) continue; n++; if (Math.sqrt(Math.max(0, s2 / c - (s / c) ** 2)) < 12) flat++;
+    }
+    return { cols, rows, strength: Math.min(px.strength, py.strength), flat: n ? flat / n : 0 };
+  }
+
+
+  // how busy an image's outlines are: border pixels ÷ shape pixels. Logos and icons are low; halftones and photos are high
+  function edginess(img) {
+    const { width: w, height: h, data: d } = img, bg = borderColour(img), m = new Uint8Array(w * h);
+    for (let k = 0; k < w * h; k++) { const q = k * 4; m[k] = (Math.abs(d[q] - bg[0]) + Math.abs(d[q + 1] - bg[1]) + Math.abs(d[q + 2] - bg[2])) * d[q + 3] / 255 > 90 ? 1 : 0; }
+    let fg = 0, edge = 0;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const k = y * w + x; if (!m[k]) continue; fg++; if (!m[k - 1] || !m[k + 1] || !m[k - w] || !m[k + w]) edge++; }
+    return fg ? edge / fg : 0;
   }
 
   function pixelArtToPattern(img, opts = {}) {
@@ -987,7 +1063,7 @@ M84
     const bgc = hasAlpha ? null : borderColour(img);
     const isBg = o => hasAlpha ? d[o + 3] < 128 : Math.abs(d[o] - bgc[0]) + Math.abs(d[o + 1] - bgc[1]) + Math.abs(d[o + 2] - bgc[2]) < 30;
     const fg = []; for (let k = 0; k < cols * rows; k++) if (!isBg(k * 4)) fg.push(k);
-    const r = pickColours(fg.map(k => [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]]), 3);
+    const r = pickColours(fg.map(k => [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]]), 4);
     const data = new Uint8Array(cols * rows);
     fg.forEach((k, i) => data[k] = opts.single ? 2 : 2 + r.asg[i]);
     return { cols, rows, data, centers: r.centers.map(toHex), found: r.found };
@@ -1162,7 +1238,7 @@ M84
     ];
     return { files, md5: sum, bytes: gbytes.length };
   }
-  return { PRINTERS, MATERIALS, setTemplates, profile, profileKey, gcode3mf, md5, p2sChange, a1Change, DEFAULT_START, DEFAULT_END, cupShape, stlShape, parseSTL, orient, generate, imageToPattern, imageToBeads, pixelArtToPattern, fromRows, minBead, zip, crc32 };
+  return { PRINTERS, MATERIALS, setTemplates, profile, profileKey, gcode3mf, md5, p2sChange, a1Change, DEFAULT_START, DEFAULT_END, cupShape, stlShape, parseSTL, orient, generate, imageToPattern, imageToBeads, pixelArtToPattern, detectPeriod, edginess, fromRows, minBead, zip, crc32 };
 })();
 if (typeof module !== 'undefined') module.exports = BeadEngine;
 
@@ -1190,15 +1266,15 @@ const UAE_SLOTS = [{ name: 'Sand', hex: '#E8DCC4' }, { name: 'Sadu red', hex: '#
 const FLAG_SLOTS = [{ name: 'White', hex: '#F4F4F2' }, { name: 'Flag red', hex: '#C8102E' }, { name: 'Flag green', hex: '#00732F' }, { name: 'Black', hex: '#1E1E1E' }];
 // samples: rows of chars + map to slots; optional size (digits 0–9 = smallest → largest bead), stagger (odd rows shifted half a step) and slots (palette)
 const SAMPLES = {
-  'UAE flag': { rows: ["rrrrrggggggggggggggg", "rrrrrggggggggggggggg", "rrrrrggggggggggggggg", "rrrrrwwwwwwwwwwwwwww", "rrrrrwwwwwwwwwwwwwww", "rrrrrwwwwwwwwwwwwwww", "rrrrrwwwwwwwwwwwwwww", "rrrrrkkkkkkkkkkkkkkk", "rrrrrkkkkkkkkkkkkkkk", "rrrrrkkkkkkkkkkkkkkk"], map: { w: 1, r: 2, g: 3, k: 4 }, slots: FLAG_SLOTS },
+  'UAE flag': { rows: ["rrrrrrrggggggggggggggggggggggg", "rrrrrrrgggggggggggggggggggggg.", "rrrrrrrggggggggggggggggggggggg", "rrrrrrrgggggggggggggggggggggg.", "rrrrrrrggggggggggggggggggggggg", "rrrrrrrgggggggggggggggggggggg.", "rrrrrrrwwwwwwwwwwwwwwwwwwwwwww", "rrrrrrrwwwwwwwwwwwwwwwwwwwwww.", "rrrrrrrwwwwwwwwwwwwwwwwwwwwwww", "rrrrrrrwwwwwwwwwwwwwwwwwwwwww.", "rrrrrrrwwwwwwwwwwwwwwwwwwwwwww", "rrrrrrrwwwwwwwwwwwwwwwwwwwwww.", "rrrrrrrkkkkkkkkkkkkkkkkkkkkkkk", "rrrrrrrkkkkkkkkkkkkkkkkkkkkkk.", "rrrrrrrkkkkkkkkkkkkkkkkkkkkkkk", "rrrrrrrkkkkkkkkkkkkkkkkkkkkkk.", "rrrrrrrkkkkkkkkkkkkkkkkkkkkkkk"], size: ["999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999", "999999933333333333333333333330", "999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999", "999999900000000000000000000000", "999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999", "999999999999999999999999999990", "999999909999999999999999999999"], stagger: true, map: { w: 1, r: 2, g: 3, k: 4 }, slots: FLAG_SLOTS },
   Palm: { rows: ["...ggg........ggg...", "...gggg.....gggg....", ".....ggg....ggg.....", ".....ggg...ggg......", ".......gg..gg.......", ".......gg.gg........", "...gggg.gggg.gggg...", ".ggggggg...ggggggg..", "ggggggggg..ggggggggg", "....................", "......ggg..ggg......", "....ggg..g..ggg.....", "....ggg..gg..ggg....", "...ggg..ggg..ggg....", "...gg....gg....gg...", "..gg.....g.....gg...", "...g............g...", ".........g..........", ".........gg.........", "........ggg.........", ".........gg.........", ".........g..........", "....................", ".........g..........", ".........gg.........", "........ggg.........", ".........gg.........", ".........g..........", "....................", ".........g..........", ".........gg.........", "........ggg........."], size: ["00059000000000095000", "00009920000029900000", "00000999000099900000", "00000299000992000000", "00000009900990000000", "00000009909900000000", "00019600000000691000", "09999992000299999900", "09999999900999999990", "00000000000000000000", "00000099500599000000", "00006990050099600000", "00009990099009990000", "00099200393002990000", "00099000099000099000", "00490000050000094000", "00000000000000000000", "00000000050000000000", "00000000099000000000", "00000000393000000000", "00000000099000000000", "00000000050000000000", "00000000000000000000", "00000000050000000000", "00000000099000000000", "00000000393000000000", "00000000099000000000", "00000000050000000000", "00000000000000000000", "00000000040000000000", "00000000099000000000", "00000000696000000000"], stagger: true, map: { g: 3 } },
-  Camel: { rows: ["...............yy.", "..............yyyy", "......yy......yy..", ".....yyyy....yy...", "....yyyyyy..yy....", "...yyyyyyyyyyy....", "..yyyyyyyyyyy.....", ".yyyyyyyyyyy......", "yyyyyyyyyyyy......", "y.y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", "..y.y....y.y......", ".yy.yy..yy.yy....."], map: { y: 4 } },
-  Dallah: { rows: ["......y......", ".....yyy.....", "......y......", "....yyyyy....", ".....yyy.....", ".....yyy..yy.", "y....yyy....y", ".y..yyyyy...y", "..yyyyyyyyy.y", "...yyyyyyyyy.", "...yyyyyyyy..", "....yyyyyy...", ".....yyyy....", "....yyyyyy...", "...yyyyyyyy.."], map: { y: 4 } },
-  Falcon: { rows: [".......rrr...", "......rrrrry.", "......rwrryy.", "......rrrr.y.", ".....rrrr....", "....rrrrrr...", "...rrrrrrrr..", "..rrrrwrrrr..", "..rrrwrrrrr..", "..rrwrrrrr...", "...rrrrrr....", "...rrrrr.....", "..rrrr.......", ".rr..y.y.....", "yyyyyyyyyy..."], map: { w: 1, r: 2, y: 4 } },
-  'Wind tower': { rows: ["..y.y.y.y.y..", "..yyyyyyyyy..", "..yy.y.y.yy..", "..yy.y.y.yy..", "..yy.y.y.yy..", "..yy.y.y.yy..", "..yyyyyyyyy..", "yyyyyyyyyyyyy", "yyyyyyyyyyyyy", "yy.yyyyyyy.yy", "yyyyy...yyyyy", "yyyy.....yyyy", "yyyy.....yyyy", "yyyy.....yyyy", "yyyy.....yyyy"], map: { y: 4 } },
-  Sun: { rows: [".......y.......", ".y.....y.....y.", "..y....y....y..", "...y.......y...", "......yyy......", ".....yyyyy.....", "....yyyyyyy....", "yyy.yyyyyyy.yyy", "....yyyyyyy....", ".....yyyyy.....", "......yyy......", "...y.......y...", "..y....y....y..", ".y.....y.....y.", ".......y......."], map: { y: 4 } },
-  Dhow: { rows: [".........y.......", "........ry.......", ".......rry.......", "......rrry.......", ".....rrrry.r.....", "....rrrrry.rr....", "...rrrrrry.rrr...", "..rrrrrrry.rrrr..", ".rrrrrrrry.rrrrr.", ".........y.......", "yyyyyyyyyyyyyyyyy", ".yyyyyyyyyyyyyyy.", "..yyyyyyyyyyyyy..", "..gg....gg....gg.", "gg..gggg..gggg..g"], map: { r: 2, g: 3, y: 4 } },
-  'Sadu band': { rows: ["r.......r.......r", ".r.....rrr.....r.", "..r...rrgrr...r..", "...r.rrgggrr.r...", "....rrggyggrr....", "...r.rrgggrr.r...", "..r...rrgrr...r..", ".r.....rrr.....r.", "r.......r.......r"], map: { r: 2, g: 3, y: 4 } },
+  Camel: { rows: ["...........................", ".................yyyyyy....", ".......yyyyy......yyyyy....", "......yyyyy......yy........", ".....yyyyyyyy....yy........", "....yyyyyyyyy...yyy........", "...yyyyyyyyyyyy.yyy........", "...yyyyyyyyyyyyyyy.........", ".yyyyyyyyyyyyyyyyy.........", "yyyyyyyyyyyyyyyyy..........", ".yyyyyyyyyyyyyyyyy.........", "yyyyyyyyyyyyyyyyy..........", ".yyyyyyyyyyyyyyyyy.........", "y..y.yy.....yy.y...........", "...yy.y......y.yy..........", "...y.yy.....yy.y...........", "...yy.y......y.yy..........", "...y.yy.....yy.y...........", "...yy.y......y.yy..........", "...y.yy.....yy.y...........", "...yy.y......y.yy.........."], size: ["000000000000000000000000000", "000000000000000000999990000", "000000099992000000999980000", "000000399990000000900000000", "000009999999900000900000000", "000009999999900009000000000", "000999999999999009000000000", "000999999999996090000000000", "009999999999999991000000000", "729999999999999990000000000", "029999999999999990000000000", "729999999999999990000000000", "009999999999999990000000000", "000909200000900900000000000", "000920900000090900000000000", "000909200000900900000000000", "000920900000090900000000000", "000909200000900900000000000", "000920900000090900000000000", "000909200000900900000000000", "000720700000070700000000000"], stagger: true, map: { y: 4 } },
+  Dallah: { rows: ["...........y...........", "..........yy...........", "...........y...........", "..........yy...........", "..........yyy..........", ".........yyyy..........", "..........yyy..........", ".y.......yyyy..........", ".yy.......yyy..........", ".yy.......yy..yyy......", "..yy......yyy...yy.....", "..yy.....yyyy...yy.....", "...yyy...yyyyy...yy....", "....yyyyyyyyyyy..yy....", ".....yyyyyyyyyyy..y....", "......yyyyyyyyyy.yy....", "......yyyyyyyyyyy.y....", ".....yyyyyyyyyyyyy.....", "......yyyyyyyyyyyyy....", ".....yyyyyyyyyyyyy.....", "......yyyyyyyyyyy......", "......yyyyyyyyyy.......", ".......yyyyyyyyy.......", ".......yyyyyyyy........", "........yyyyyyy........", ".......yyyyyyyy........", ".......yyyyyyyyy.......", "......yyyyyyyyyy......."], size: ["00000000000800000000000", "00000000009900000000000", "00000000000600000000000", "00000000003300000000000", "00000000002920000000000", "00000000099990000000000", "00000000009990000000000", "00000000009900000000000", "09000000009990000000000", "09000000009900091000000", "00930000000900009900000", "00590000099990005900000", "00009000079997000590000", "00009903999999300920000", "00000199999999990090000", "00000099999999990650000", "00000099999999999090000", "00000099999999990900000", "00000099999999999900000", "00000199999999999000000", "00000099999999999000000", "00000099999999990000000", "00000009999999990000000", "00000009999999900000000", "00000000099999000000000", "00000009999999900000000", "00000009999999990000000", "00000000000000000000000"], stagger: true, map: { y: 4 } },
+  Falcon: { rows: [".............rrrrr.....", "............rrrryr.....", "............rrrryyr....", "...........rrrrrrrryy..", "...........rrrrrrrr.yy.", "..........rrrrrrr...y..", ".........rrrrrrrr......", "........rrrrrrrrr......", "........rrrrrrrrrr.....", ".......rrrrrrrrrrr.....", ".......rrrrrrrrrrr.....", ".......rrrrrrrrrrr.....", ".......rrrrrrrrrrr.....", "......rrrrrrrrrrrr.....", ".......rrrrrrrrrrr.....", ".......rrrrrrrrrr......", "........rrrrrrrrr......", "........rrrrrrrr.......", ".........rrrrrrr.......", ".........rrrrrr........", ".........rrrrrr........", "........rrrrrr.........", ".......rrrrrrr.........", "......rrrrr.y..........", "..........y..y.........", "..yyyyyyyyyyyyyyyy....."], size: ["00000000000001999000000", "00000000000099990800000", "00000000000099994790000", "00000000000099993989000", "00000000000099999990900", "00000000009999991000000", "00000000009999990000000", "00000000399999991000000", "00000000799999999100000", "00000007999999999000000", "00000001999999999900000", "00000009999999999500000", "00000009999999999900000", "00000009999999999000000", "00000009999999999900000", "00000009999999999000000", "00000000999999999000000", "00000000999999990000000", "00000000069999980000000", "00000000009999700000000", "00000000079999600000000", "00000000999995000000000", "00000000990990000000000", "00000019901000000000000", "00000000009003000000000", "00999999999999999900000"], stagger: true, map: { r: 2, y: 4 } },
+  'Wind tower': { rows: [".......................", ".....yy.yy..yy.yy......", "......y..yy.yy..y......", ".....yyyyyyyyyyyy......", "......yyyyyyyyyyy......", ".....yy.yy.yy.yyy......", "......y..y.yy.yyy......", ".....yy.yy.yy.yyy......", "......y..y.yy.yyy......", ".....yy.yy.yy.yyy......", "......y..y.yy.yyy......", ".....yy.yy.yy.yyy......", "......y..y.yy.yyy......", ".....yy.yy.yy.yyy......", "......yyyyyyyyyyy......", "yyyyyyyyyyyyyyyyyyyyyy.", ".yyyyyyyyyyyyyyyyyyyyy.", "yyyyyyyyyyyyyyyyyyyyyy.", ".yyyyyyyyyyyyyyyyyyyyy.", "yy...yyyyy..yyyyy...yy.", ".yy..yyyy.....yyyy..yy.", "yyyyyyyy......yyyyyyyy.", ".yyyyyyyy.....yyyyyyyy.", "yyyyyyyy......yyyyyyyy.", ".yyyyyyyy.....yyyyyyyy.", "yyyyyyyy......yyyyyyyy.", ".yyyyyyyy.....yyyyyyyy.", "yyyyyyyy......yyyyyyyy.", ".yyyyyyyy.....yyyyyyyy."], size: ["00000000000000000000000", "00000990590095099000000", "00000090090009009000000", "00000999999999999000000", "00000099999999999000000", "00000900900900999000000", "00000090090090099000000", "00000900900900999000000", "00000090090090099000000", "00000900900900999000000", "00000090090090099000000", "00000900900900999000000", "00000090090090099000000", "00000900900900999000000", "00000099999999999000000", "00000999999999999000000", "09999999999999999999990", "09999999999999999999900", "09700999999999999900790", "09000999900009999000900", "09500999900000999900590", "09000999000000999000900", "09999999300000399999990", "09999999000000999999900", "09999999300000399999990", "09999999000000999999900", "09999999300000399999990", "09999999000000999999900", "00000000000000000000000"], stagger: true, map: { y: 4 } },
+  Sun: { rows: ["........................", "...........y............", "......y....y.....y......", ".....yy...yy...yy.......", "......yy...yy..yy.......", "......yy..yyy.yy........", ".......yyy.yyy.yy.......", ".y.....yyyyyyyyy..yyyy..", "..yyyyyyyyyyyyyyy.yy....", "..yyyyyyyyyyyyyyyyy.....", "....yyyyyyyyyyyyyyy.....", "......yyyyyyyyyyyy......", ".....yyyyyyyyyyyyy..yy..", "y.yyyyyyyyyyyyyyyyyyyyy.", ".yyyyyyyyyyyyyyyyyyy....", "..y..yyyyyyyyyyyyy......", ".....yyyyyyyyyyyyy......", "....yyyyyyyyyyyyyyyy....", "....yyyyyyyyyyyyyyyyy...", "...yy..yyyyyyyy....yy...", "..yyy..yyyyyyyyyy....y..", ".......yy.yy..yyy.......", ".......yy..yy...yy......", "......yy...yy...yy......", "......yy....y....y......", "...........yy...........", "............y..........."], size: ["000000000000000000000000", "000000000002000000000000", "000000300009000004000000", "000000000097000480000000", "000000900009100990000000", "000000990009101900000000", "000000099909910900000000", "000000039909909900099000", "003900000999999900990000", "000999999999999909900000", "000007999999999999900000", "000000799999999999000000", "000009999999999997001000", "000999999999999999999990", "099998999999999999990000", "000000999999999999000000", "000001999999999990000000", "000019999999999999900000", "000039309999999999999000", "000990099999999000009000", "009900029099999900000000", "000000098099009950000000", "000000059009900099000000", "000000090009800080000000", "000000090000900009000000", "000000000001100000000000", "000000000000400000000000"], stagger: true, map: { y: 4 } },
+  Dhow: { rows: [".............................", ".............ry..............", ".............ry..............", "............rry..............", "............rry..............", "..........rrrry..............", "..........rrrryr.............", ".........rrrrryr.............", ".........rrrrryrr............", ".......rrrrrrryrr............", ".......rrrrrrryrrr...........", "......rrrrrrrryrrr...........", "......rrrrrrrryrrrr..........", "....rrrrrrrrrryrrrr..........", "....rrrrrrrrrryrrrrr.........", "...rrrrrrrrrrryrrrrr.........", "..rrrrrrrrrrrryrrrrrr........", "..............y..............", "yyyyyyyyyyyyyyyyyyyyyyyyyyy..", "yyyyyyyyyyyyyyyyyyyyyyyyyy...", ".yyyyyyyyyyyyyyyyyyyyyyyyy...", "..yyyyyyyyyyyyyyyyyyyyyyy....", "...yyyyyyyyyyyyyyyyyyyyyy....", "....yyyyyyyyyyyyyyyyyyy......", "......yyyyyyyyyyyyyyy........", ".gg........g........gg.......", "ggggg....gggggg....gggggg....", "gggggggggggggggggggggggggggg."], size: ["00000000000000000000000000000", "00000000000000200000000000000", "00000000000008900000000000000", "00000000000090200000000000000", "00000000000099900000000000000", "00000000000990200000000000000", "00000000003999900000000000000", "00000000099990230000000000000", "00000000099999905000000000000", "00000000999990299000000000000", "00000002999999909900000000000", "00000099999990299900000000000", "00000099999999909990000000000", "00000999999990299990000000000", "00008999999999909995000000000", "00099999999990299990000000000", "00099999999999909999000000000", "00000000000000200000000000000", "00000000112445979999999999900", "09999999999999999999999999000", "00999999999999999999999999000", "00999999999999999999999990000", "00059999999999999999999900000", "00009999999999999999990000000", "00000000000000000000000000000", "00000000000000000000000000000", "99998000009999000003999900000", "99999999999999999999999999990"], stagger: true, map: { r: 2, g: 3, y: 4 } },
+  'Sadu band': { rows: ["r...........rr...........r", "rr.........rrr.........rr.", ".rr........rrrr........rr.", "..r......rrrgrrr......r...", "...rr....rrrggrrr....rr...", "...rr...rrrggggrr...rr....", ".....r.rrrggggggrrr.r.....", ".....rrrrggyyyggrrrr......", "......rrrgggyygggrrr......", "....rr.rrrggyggrrr.rr.....", "....r...rrrggggrrr...r....", "...r.....rrgggrr.....r....", "..rr......rrrrrr......rr..", ".r........rrrrr........r..", "rr..........rr..........rr", "r...........r...........r."], size: ["00000000000000000000000000", "70000000000494000000000070", "00600000000999900000000600", "00900000009919900000009000", "00040000089499398000004000", "00008000990999099000800000", "00000900994900949900900000", "00000099199192990990000000", "00000099909299190999000000", "00000209909939909902000000", "00009000199599699100090000", "00090000099090990000090000", "00200000009922990000000200", "09000000000999000000000900", "07000000000099000000000070", "00000000000070000000000000"], stagger: true, map: { r: 2, g: 3, y: 4 } },
 };
 const toPat = s => {
   const p = E.fromRows(s.rows, s.map), o = { cols: p.cols, rows: p.rows, data: Array.from(p.data) };
@@ -1424,12 +1500,15 @@ function calibTable() {
 
 // ---------- image → pattern ----------
 let srcImg = null, convMode = 'pixel';
-const conv = { cols: 24, threshold: 128, colors: 1, dither: false, invert: false, bg: 'light', crop: true, sizeMode: 'equal', stagger: true };
+const conv = { cols: 24, threshold: 128, colors: 3, dither: false, invert: false, bg: 'light', crop: true, sizeMode: 'shape', stagger: true, vcols: 24, autoFit: true };
 function renderConvFields() {
-  const sizeSeg = convMode === 'photo' ? `<div class="row"><label>Bead sizes</label><div class="seg" id="cv_size"><button data-v="equal">Equal</button><button data-v="shape" title="Bead size follows the room to the shape's edge: tips taper, wide areas fill. For logos and icons.">Shape</button><button data-v="tone" title="Darker = bigger bead, like a halftone. For photos and gradients.">Tone</button></div></div>` +
-    (conv.sizeMode !== 'equal' ? `<label class="chk"><input type="checkbox" id="cv_stagger"> Staggered rows (each row shifted half a step)</label>` : '') : '';
-  const f = convMode === 'photo' ? [
-    ['cols', 'Beads across', 4, 120, 1], ['threshold', 'Bead threshold', 1, 254, 1], ['colors', 'Bead colours', 1, 3, 1]] : [['cols', 'Beads across', 2, 160, 1], ['threshold', 'Bead threshold', 1, 254, 1]];
+  const sizeSeg = `<div class="row"><label>Bead sizes</label><div class="seg" id="cv_size"><button data-v="equal">Equal</button><button data-v="shape" title="Bead size follows the room to the shape's edge: tips taper, wide areas fill. For logos and icons.">Shape</button><button data-v="tone" title="Darker = bigger bead, like a halftone. For photos and gradients.">Tone</button></div></div>` +
+    (conv.sizeMode !== 'equal' ? `<label class="chk"><input type="checkbox" id="cv_stagger"> Staggered rows (each row shifted half a step)</label>` : '');
+  const vary = conv.sizeMode !== 'equal';
+  const f = convMode === 'photo'
+    ? [vary ? ['vcols', 'Beads across', 4, 120, 1] : ['cols', 'Beads across', 4, 120, 1], ['threshold', 'Bead threshold', 1, 254, 1], ['colors', 'Bead colours', 1, 3, 1]]
+    : vary ? [['cols', 'Pixel grid across', 2, 160, 1], ['vcols', 'Beads across', 4, 120, 1], ['threshold', 'Bead threshold', 1, 254, 1]]
+    : [['cols', 'Beads across', 2, 160, 1], ['threshold', 'Bead threshold', 1, 254, 1]];
   $('convFields').innerHTML = sizeSeg + f.map(([k, l, mn, mx, st]) => `<div class="row"><label for="cv_${k}">${l}</label><div class="ctl"><input type="range" id="cv_${k}r" min="${mn}" max="${mx}" step="${st}" value="${conv[k]}" data-k="${k}" aria-label="${l}"><input class="num" type="number" id="cv_${k}" min="${mn}" max="${mx}" step="${st}" value="${conv[k]}" data-k="${k}"></div></div>`).join('') +
     `<div class="row"><label for="cv_bg">Background</label><select id="cv_bg"><option value="light">Light (beads = dark)</option><option value="dark">Dark (beads = light)</option><option value="alpha">Transparent</option></select></div>` +
     (convMode === 'photo' ? `<label class="chk"><input type="checkbox" id="cv_dither"> Dither (for photos)</label>` : '') +
@@ -1467,23 +1546,43 @@ function runConvert() {
   if (!srcImg) return;
   const img = cropImage(srcImg);
   let p;
-  const vary = convMode === 'photo' && conv.sizeMode !== 'equal';
+  const vary = conv.sizeMode !== 'equal';
   const stag = vary && conv.stagger, pz = NOZZLE_PRESETS[S.print.nozzle];
   if (pz && (vary !== isSized(S.pattern) || stag !== !!S.pattern.stagger)) { // switching between equal and varied grids: use the matching spacing
     const h = vary ? pz.vary : pz.place.pitchH; S.place.pitchH = h; S.place.pitchV = stag ? Math.round(h * 0.866 * 100) / 100 : h; syncAll();
   }
-  if (vary && conv.autoFit) { conv.cols = fitCols(img); conv.autoFit = false; renderConvFields(); }
-  if (vary) p = E.imageToBeads(img, { mode: conv.sizeMode, cols: conv.cols, pitchH: S.place.pitchH, pitchV: S.place.pitchV, stagger: conv.stagger, dMin: S.bead.sizeMin, dMax: S.bead.sizeMax, colors: conv.colors, threshold: conv.threshold, invert: conv.invert, bgMode: conv.bg });
-  else if (convMode === 'pixel' && img.width <= 200 && img.height <= 200 && !srcImg.scaled) p = E.pixelArtToPattern(img);
-  else p = E.imageToPattern(img, { aspect: conv.rowsFixed && srcImg.scaled && convMode === 'pixel' ? (conv.rowsFixed / conv.cols) / (img.height / img.width) : 1, cols: conv.cols, colors: convMode === 'photo' ? conv.colors : 'auto', inner: convMode === 'pixel', threshold: conv.threshold, dither: convMode === 'photo' && conv.dither, invert: conv.invert, bgMode: conv.bg, slot: 2 });
+  // pixel art: read the pixel grid first (1 pixel = 1 bead)
+  let grid = null;
+  if (convMode === 'pixel') grid = img.width <= 200 && img.height <= 200 && !srcImg.scaled ? E.pixelArtToPattern(img)
+    : E.imageToPattern(img, { aspect: conv.rowsFixed && srcImg.scaled ? (conv.rowsFixed / conv.cols) / (img.height / img.width) : 1, cols: conv.cols, colors: 'auto', inner: true, threshold: conv.threshold, invert: conv.invert, bgMode: conv.bg, slot: 2 });
+  if (!vary) p = grid || E.imageToPattern(img, { cols: conv.cols, colors: conv.colors, threshold: conv.threshold, dither: conv.dither, invert: conv.invert, bgMode: conv.bg, slot: 2 });
+  else {
+    // varied sizes: pixel art is redrawn as a clean picture (16 px per pixel, no grid lines) and its outline smoothed, so beads follow the shape, not the squares
+    let src = img, smooth = 0;
+    if (grid) {
+      const c = 16, w = grid.cols * c, h = grid.rows * c, d = new Uint8ClampedArray(w * h * 4), cols = grid.centers.map(x => [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16)));
+      for (let j = 0; j < grid.rows; j++) for (let i = 0; i < grid.cols; i++) { const v = grid.data[j * grid.cols + i]; if (!v) continue; const col = cols[v - 2] || [0, 0, 0];
+        for (let y = j * c; y < (j + 1) * c; y++) for (let x = i * c; x < (i + 1) * c; x++) { const q = (y * w + x) * 4; d[q] = col[0]; d[q + 1] = col[1]; d[q + 2] = col[2]; d[q + 3] = 255; } }
+      src = { width: w, height: h, data: d }; smooth = c * 0.4;
+    }
+    if (conv.autoFit) { conv.vcols = fitCols(src); conv.autoFit = false; renderConvFields(); }
+    p = E.imageToBeads(src, { mode: conv.sizeMode, cols: conv.vcols, pitchH: S.place.pitchH, pitchV: S.place.pitchV, stagger: conv.stagger, dMin: S.bead.sizeMin, dMax: S.bead.sizeMax, colors: grid ? Math.max(1, Math.min(4, grid.centers.length)) : conv.colors, threshold: conv.threshold, invert: grid ? false : conv.invert, bgMode: grid ? 'alpha' : conv.bg, smooth });
+  }
   // bead colours from the image go into slots 2–4; a colour that matches the wall filament (slot 1) prints with the wall
-  const rgbOf = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)), wall = rgbOf(S.colour.slots[0].hex);
-  const cs = p.centers || [], target = []; let next = 2, onWall = 0;
-  cs.forEach((c, i) => { const q = rgbOf(c); if (Math.hypot(q[0] - wall[0], q[1] - wall[1], q[2] - wall[2]) < 30) { target[i] = 1; onWall++; } else { target[i] = next; S.colour.slots[next - 1] = { name: colourName(c), hex: c }; next++; } });
+  const rgbOf = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+  const cs = p.centers || [], target = []; let next = 2, onWall = 0, wallSet = '';
+  const nearWall = c => { const q = rgbOf(c), w0 = rgbOf(S.colour.slots[0].hex); return Math.hypot(q[0] - w0[0], q[1] - w0[1], q[2] - w0[2]) < 30; };
+  if (cs.length >= 4 && !cs.some(nearWall)) { // 4 colours need all 4 slots: the lightest becomes the wall filament
+    const lum = c => { const q = rgbOf(c); return 0.299 * q[0] + 0.587 * q[1] + 0.114 * q[2]; }, light = cs.reduce((a, c) => lum(c) > lum(a) ? c : a);
+    S.colour.slots[0] = { name: colourName(light), hex: light }; wallSet = colourName(light);
+  }
+  const wall = rgbOf(S.colour.slots[0].hex);
+  cs.forEach((c, i) => { const q = rgbOf(c); if (Math.hypot(q[0] - wall[0], q[1] - wall[1], q[2] - wall[2]) < 30) { target[i] = 1; onWall++; } else if (next <= 4) { target[i] = next; S.colour.slots[next - 1] = { name: colourName(c), hex: c }; next++; } else target[i] = 0; });
+  cs.forEach((c, i) => { if (target[i] !== 0) return; const q = rgbOf(c); let best = 1, bd = Infinity; S.colour.slots.forEach((s, si) => { const r = rgbOf(s.hex), dd = Math.hypot(q[0] - r[0], q[1] - r[1], q[2] - r[2]); if (dd < bd) { bd = dd; best = si + 1; } }); target[i] = best; }); // more colours than slots: closest slot
   p.data = Array.from(p.data, v => v ? target[v - 2] : 0);
   const nc = next - 2;
   $('convColours').textContent = !cs.length ? '' : (p.found > cs.length ? `${p.found} colours found; merged to the closest ${cs.length}` : `${cs.length} colour${cs.length > 1 ? 's' : ''} found`) +
-    (nc ? ` → slot${nc > 1 ? 's 2–' + (nc + 1) : ' 2'}` : '') + (onWall ? `${nc ? ', ' : ' → '}one matches the wall and prints with slot 1` : '') +
+    (nc ? ` → slot${nc > 1 ? 's 2–' + (nc + 1) : ' 2'}` : '') + (onWall ? `${nc ? ', ' : ' → '}${wallSet ? `the wall (slot 1) is set to ${wallSet}` : 'one matches the wall and prints with slot 1'}` : '') +
     (nc + (onWall ? 1 : 0) > 1 && S.colour.beadMode !== 'ams' ? '. Turn on Multi-colour (AMS) in 6 · Colour to print them.' : '.');
   S.pattern = { cols: p.cols, rows: p.rows, data: Array.from(p.data) };
   if (p.size) { S.pattern.size = p.size; if (p.stagger) S.pattern.stagger = true; }
@@ -1527,7 +1626,9 @@ function detectGrid(img) { // cell = typical square size + typical gap, from run
 }
 function autoGrid(quiet) {
   if (!srcImg) return false;
-  const g = detectGrid(cropImage(srcImg));
+  const im = cropImage(srcImg);
+  let g = detectGrid(im);
+  if (!g || g.strength < 0.6 || g.cols > 160) { const q = E.detectPeriod(im); if (q && q.strength >= 0.6 && q.flat >= 0.9 && q.cols <= 160) g = q; } // coloured cells, grid lines, no background
   if (!g || g.strength < 0.6 || g.cols > 160) { if (!quiet) toast('No clear pixel grid found. Set "Beads across" by hand.'); return false; }
   conv.cols = g.cols; conv.rowsFixed = g.rows; srcImg.scaled = true;
   renderConvFields(); runConvert();
@@ -1562,7 +1663,7 @@ function loadImageFile(file) {
     convMode = 'pixel'; conv.dither = false;
     renderConvFields();
     if (im.width <= 200 && im.height <= 200) runConvert();
-    else if (!autoGrid(true)) { convMode = 'photo'; conv.cols = Math.min(40, lastResult ? lastResult.stats.beadsAround : 40); renderConvFields(); runConvert(); toast('Converted as a photo/logo. Adjust beads across, threshold and colours.'); }
+    else if (!autoGrid(true)) { convMode = 'photo'; conv.cols = Math.min(40, lastResult ? lastResult.stats.beadsAround : 40); if (conv.sizeMode !== 'equal') conv.sizeMode = E.edginess(cropImage(srcImg)) > 0.15 ? 'tone' : 'shape'; renderConvFields(); runConvert(); toast(conv.sizeMode === 'tone' ? 'Looks like a photo or halftone: converted with Tone (darker = bigger bead).' : conv.sizeMode === 'shape' ? 'Converted as a logo with Shape sizes (tips taper, wide areas fill).' : 'Converted as a photo/logo. Adjust beads across, threshold and colours.'); }
     document.querySelectorAll('#convMode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === convMode)));
     $('jobName').value = file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'pattern';
     URL.revokeObjectURL(url);
