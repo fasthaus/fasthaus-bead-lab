@@ -548,13 +548,17 @@ M84
       if (Math.abs(dx) > 1e-4) line += ' X' + f3(x);
       if (Math.abs(dy) > 1e-4) line += ' Y' + f3(y);
       if (Math.abs(dz) > 1e-5) line += ' Z' + f3(zz);
-      if (e) { line += ' E' + (Math.round(e * 100000) / 100000); Etot += e; }
+      if (e && deretractDue) { line += ' E' + (Math.round((e + deretractDue) * 100000) / 100000); Etot += e; deretractDue = 0; }
+      else if (e) { line += ' E' + (Math.round(e * 100000) / 100000); Etot += e; }
       line += ' F' + Math.round(F);
       if (line !== 'G1 F' + Math.round(F)) out.push(line);
       time += L / (F / 60); dist += L; X = x; Y = y; Z = zz;
     }
-    function retract() { if (!retracted) { out.push('G1 E-' + mat.retract + ' F2400'); retracted = true; time += 0.05; } }
-    function unretract() { if (retracted) { out.push('G1 E' + mat.retract + ' F2400'); retracted = false; time += 0.05; } }
+    // un-retracting while standing still leaves a blob on the wall, so by default it is folded into the next extruding move
+    let deretractDue = 0;
+    function retract() { if (deretractDue) { deretractDue = 0; retracted = true; return; } if (!retracted) { out.push('G1 E-' + mat.retract + ' F2400'); retracted = true; time += 0.05; } }
+    function unretract(here) { if (retracted) { if (here) { out.push('G1 E' + mat.retract + ' F2400'); time += 0.05; } else deretractDue = mat.retract; retracted = false; } }
+    const flushDeretract = () => { if (deretractDue) { out.push('G1 E' + deretractDue + ' F2400'); deretractDue = 0; time += 0.05; } };
     function travel(x, y, zz) {
       const L = Math.hypot(x - X, y - Y);
       if (L > 2) { const zt = Math.max(Z, zz) + 0.4; retract(); move(X, Y, zt, 0, 1200); move(x, y, zt, 0, S.travelSpeed * 60); move(x, y, zz, 0, 1200); unretract(); }
@@ -599,6 +603,8 @@ M84
     const p6 = v => String(Number(Number(v).toPrecision(6)));
     function toolchange(next, zl, firstLayer) {
       if (next === curSlot) return;
+      if (deretractDue) { deretractDue = 0; retracted = true; }
+      if (!retracted) wipeIn(Z);
       retract();                                                // like the slicer: retract before leaving the part
       settleE();
       const o = {
@@ -615,11 +621,25 @@ M84
       time += S.swapSec; swapsDone++; curSlot = next; usedSlots.add(next); seqSlots.push(next);
       retracted = false; Y = pr.kind === 'p2s' ? 256 : 128; X = pr.kind === 'p2s' ? X : -48.2; Z = zl + 3; pendingPrime = true;
     }
-    function returnTo(x, y, zl) { // after a change: travel over, drop, prime the new filament
-      move(x, y, Z, 0, S.travelSpeed * 60);
-      move(x, y, zl, 0, 3000);
+    // inside the wall at the same angle: blobs from priming land inside the cup, not on the outside face
+    const inner = (x, y, d) => { const a = Math.atan2(y - cy, x - cx), r = Math.hypot(x - cx, y - cy); return [cx + (r - d) * Math.cos(a), cy + (r - d) * Math.sin(a)]; };
+    function returnTo(x, y, zl) { // after a change: travel over, drop inside the wall, prime there, slide onto the wall
+      const [ix, iy] = inner(x, y, lw * 1.6);
+      move(ix, iy, Z, 0, S.travelSpeed * 60);
+      move(ix, iy, zl, 0, 3000);
       out.push('G1 E2 F1800');
       pendingPrime = false; retracted = false;
+      move(x, y, zl, 0, 1800);
+    }
+    function approachWall(x, y, zl) { // start of a wall loop after a travel: unretract inside the wall, then step out onto it
+      const L = Math.hypot(x - X, y - Y);
+      if (L <= 2 && !retracted) { move(x, y, zl, 0, S.travelSpeed * 60); return; }
+      const [ix, iy] = inner(x, y, lw * 1.6), zt = Math.max(Z, zl) + 0.4;
+      retract(); move(X, Y, zt, 0, 1200); move(ix, iy, zt, 0, S.travelSpeed * 60); move(ix, iy, zl, 0, 1200); unretract(true);
+      move(x, y, zl, 0, 1800);
+    }
+    function wipeIn(zl) { // leave the wall inward before lifting away, so no string is dragged across the outside
+      const [ix, iy] = inner(X, Y, lw * 1.2); move(ix, iy, zl, 0, 3000);
     }
     function hop(x, y, zl) { // short lifted hop between beads
       retract(); move(X, Y, zl + S.beadLift, 0, 1200); move(x, y, zl + S.beadLift, 0, S.travelSpeed * 60); move(x, y, zl, 0, 1200); unretract();
@@ -631,11 +651,12 @@ M84
       const eB = vol / FIL_A;
       const fB = Math.max(30, S.beadRate / FIL_A * 60);
       const share = Math.min(0.9, Math.max(0, S.beadVisible || 0));
+      const refill = deretractDue; deretractDue = 0;              // a pending un-retract goes into the bead's own push, not a blob on the wall
       out.push('; FEATURE: Overhang wall', `; LINE_WIDTH: ${f3(b.d)}`);
       if (S.stepOut > 0.05 && share > 0) {
-        out.push(`G1 X${f3(bx)} Y${f3(by)} Z${f3(bz)} E${Math.round(eB * share * 100000) / 100000} F${Math.round(fB)} ; bead out`);
+        out.push(`G1 X${f3(bx)} Y${f3(by)} Z${f3(bz)} E${Math.round((eB * share + refill) * 100000) / 100000} F${Math.round(fB)} ; bead out`);
         Etot += eB * share; time += eB * share / (fB / 60); X = bx; Y = by; Z = bz;
-      } else move(bx, by, bz, 0, 1800);
+      } else { move(bx, by, bz, 0, 1800); if (refill) out.push('G1 E' + refill + ' F2400'); }
       const eRest = eB * (1 - (S.stepOut > 0.05 ? share : 0));
       if (eRest > 0) { out.push(`G1 E${(Math.round(eRest * 100000) / 100000)} F${Math.round(fB)} ; bead`); Etot += eRest; time += eRest / (fB / 60); }
       if (b.dwell > 0) { out.push(`G4 P${Math.round(b.dwell * 1000)}`); time += b.dwell; }
@@ -663,7 +684,7 @@ M84
         if (useAms) { wallSlot = bd.slot; toolchange(wallSlot, zl, isFirst); }
         else {
           out.push(`; COLOUR CHANGE → filament slot ${bd.slot}${bd.label ? ' (' + bd.label + ')' : ''}`);
-          retract(); move(X, Y, Z + 5, 0, 1200); out.push(pr.pause); unretract();
+          retract(); const zb = Z; move(X, Y, zb + 5, 0, 1200); out.push(pr.pause); move(X, Y, zb, 0, 1200); unretract(true);
         }
         slot = bd.slot;
       }
@@ -672,23 +693,35 @@ M84
       const nW = zn.type === 'ribs' ? Math.max(8, Math.round(nWaves * (lambda / (zn.len || lambda * 3)))) : nWaves;
       const phase = zn.type === 'ribs' ? li * (zn.shift ?? 0.15) * TAU : li * S.waveShift * TAU;
       const seam = (S.seamAngle || 0) * Math.PI / 180;
+      // spiral wall: above the base the wall climbs continuously through each loop (like vase mode), so there is no seam.
+      const spiral = S.seamMode !== 'aligned' && !isBottom && li > 0;
+      const firstSpiral = spiral && li === nBottom;             // first spiral loop: flow ramps up from nothing over the flat layer below
+      const zAt = u => spiral ? zl - hh + hh * u : zl;
+      const phAt = u => (zn.type === 'ribs' ? (zn.shift ?? 0.15) : S.waveShift) * TAU * (spiral ? li - 1 + u : li);
 
       out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
       // wall loop points
       const ring = new Float32Array(N * 3);
       const wallPt = (u) => {
-        const th = seam + u * TAU;
-        const r = shape.radius(th, zl);
-        const rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phase));
-        return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), th, rc];
+        const th = seam + u * TAU, zz = zAt(u);
+        const r = shape.radius(th, zz);
+        const rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phAt(u)));
+        return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), th, rc, zz];
       };
       const allB = (beadsByLayer.get(li) || []).map(b => ({ ...b, u: (((b.theta - seam) % TAU) + TAU) % TAU / TAU })).sort((a, b) => a.u - b.u);
       const inlineSlot = useAms ? wallSlot : null;
       const lb = useAms ? allB.filter(b => b.slot === inlineSlot) : allB;
       const later = useAms ? allB.filter(b => b.slot !== inlineSlot) : [];
+      // a spiral cannot pause on the wall, so a short loop slows down instead of waiting at the end
+      let vLoop = speed;
+      if (spiral && S.minLayerTime > 0) {
+        let len = 0, q = wallPt(0); for (let k = 1; k <= N; k++) { const p = wallPt(k / N); len += Math.hypot(p[0] - q[0], p[1] - q[1]); q = p; }
+        const beadSec = allB.length * (S.dwell + 1.2);
+        if (len / speed + beadSec < S.minLayerTime) vLoop = Math.max(4, len / Math.max(0.5, S.minLayerTime - beadSec));
+      }
       let bi = 0;
       const p0 = wallPt(0);
-      if (pendingPrime) returnTo(p0[0], p0[1], zl); else travel(p0[0], p0[1], zl);
+      if (pendingPrime) returnTo(p0[0], p0[1], p0[4]); else if (spiral && !firstSpiral && Math.hypot(p0[0] - X, p0[1] - Y) < 2 && !retracted) { /* spiral continues */ } else approachWall(p0[0], p0[1], p0[4]);
       for (let k = 1; k <= N; k++) {
         const u = k / N;
         // beads lying before this point
@@ -696,13 +729,19 @@ M84
           const b = lb[bi++];
           const w = wallPt(b.u);
           const L = Math.hypot(w[0] - X, w[1] - Y);
-          move(w[0], w[1], zl, eFor(L, lw, hh), speed * 60);
-          doBead(b, w, zl);
+          move(w[0], w[1], w[4], eFor(L, lw, hh) * (firstSpiral ? b.u : 1), vLoop * 60);
+          doBead(b, w, w[4]);
         }
-        const p = wallPt(u % 1 === 0 && k === N ? 0 : u);
+        const p = wallPt(u);
         const L = Math.hypot(p[0] - X, p[1] - Y);
-        move(p[0], p[1], zl, eFor(L, lw, hh), speed * 60);
-        ring[(k - 1) * 3] = p[0] - cx; ring[(k - 1) * 3 + 1] = p[1] - cy; ring[(k - 1) * 3 + 2] = zl;
+        move(p[0], p[1], p[4], eFor(L, lw, hh) * (firstSpiral ? u : 1), vLoop * 60);
+        ring[(k - 1) * 3] = p[0] - cx; ring[(k - 1) * 3 + 1] = p[1] - cy; ring[(k - 1) * 3 + 2] = p[4];
+      }
+      // top of a spiral wall: one level lap at full height with the flow easing off, so the rim is flat
+      if (spiral && li === z.length - 1) {
+        out.push('; spiral finish: level rim lap');
+        for (let k = 1; k <= N; k++) { const u = k / N, th = seam + u * TAU, r = shape.radius(th, zl), rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phAt(1)));
+          const x = cx + rc * Math.cos(th), y = cy + rc * Math.sin(th); move(x, y, zl, eFor(Math.hypot(x - X, y - Y), lw, hh) * (1 - u), vLoop * 60); }
       }
       prevRings.push(ring);
 
@@ -732,15 +771,15 @@ M84
           const grp = later.filter(b => b.slot === sl);
           grp.forEach((b, gi) => {
             const w = wallPt(b.u);
-            if (gi === 0) returnTo(w[0], w[1], zl); else hop(w[0], w[1], zl);
-            doBead(b, w, zl);
+            if (gi === 0) returnTo(w[0], w[1], w[4]); else hop(w[0], w[1], w[4]);
+            doBead(b, w, w[4]);
           });
         }
         if (li < z.length - 1) toolchange(wallSlot, zl);
       }
       // minimum layer time
       const lt = time - tLayer0;
-      if (lt < S.minLayerTime && !isBottom) { const p = S.minLayerTime - lt; out.push(`G4 P${Math.round(p * 1000)} ; min layer time`); time += p; }
+      if (lt < S.minLayerTime && !isBottom && (S.seamMode === 'aligned' || li === 0)) { const p = S.minLayerTime - lt; out.push(`G4 P${Math.round(p * 1000)} ; min layer time`); time += p; }
       layerTimeSum += time - tLayer0;
       if (li === 0) firstLayerSec = time - tLayer0;
     }
@@ -1286,14 +1325,14 @@ const DEF = {
   model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80 },
   pattern: toPat(SAMPLES['UAE flag']),
   place: { pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
-  wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0 },
+  wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
   bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
   colour: { beadMode: 'single', slots: clone(FLAG_SLOTS), bands: [] },
   print: { printer: 'p2s', format: '3mf', nozzle: 0.4, layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, flow: 1, bottomLayers: 4, wallSpeed: 25, firstSpeed: 15, travelSpeed: 150, minLayerTime: 8, purgeG: 0.5, flushVol: 450, swapSec: 45 },
   material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
 };
 let S = Object.assign(clone(DEF), store.get('state', {}));
-S.bead = Object.assign(clone(DEF.bead), S.bead); // fill in settings added since the state was saved
+S.bead = Object.assign(clone(DEF.bead), S.bead); S.wall = Object.assign(clone(DEF.wall), S.wall); // fill in settings added since the state was saved
 if (S.colour && S.colour.slots && S.colour.slots.map(s => s.name).join() === 'Cream,Raspberry,Leaf,Blue') S.colour.slots = clone(FLAG_SLOTS); // old default palette → current default
 for (const k of Object.keys(DEF)) if (typeof DEF[k] === 'object' && !Array.isArray(DEF[k])) S[k] = Object.assign(clone(DEF[k]), S[k] || {});
 let gcodeStore = store.get('gcode', {});
@@ -1349,6 +1388,7 @@ fields('wallFields', [
   { p: 'wall.ribsAmp', l: 'Rib depth', u: 'mm', min: 0, max: 1.2, st: 0.05 },
   { p: 'wall.ribsLen', l: 'Rib length', u: 'mm', min: 1, max: 12, st: 0.5 },
   { p: 'wall.smoothTop', l: 'Smooth rim band', u: 'mm', min: 0, max: 20, st: 0.5 },
+  { p: 'wall.spiral', l: 'Spiral wall (no seam line)', type: 'chk' },
   { p: 'wall.seamAngle', l: 'Layer start angle', u: '°', min: 0, max: 359, st: 1 },
 ]);
 fields('sizeEq', [{ p: 'bead.beadD', l: 'Bead size', u: 'mm', min: 1, max: 5, st: 0.1 }]);
@@ -1858,7 +1898,7 @@ function cfg() {
     nozzle: S.print.nozzle, layerH: S.print.layerH, firstLayerH: S.print.firstLayerH, lineWidth: S.print.lineWidth, flow: S.print.flow,
     bottomLayers: S.print.bottomLayers, wallSpeed: S.print.wallSpeed, firstSpeed: S.print.firstSpeed, travelSpeed: S.print.travelSpeed, minLayerTime: S.print.minLayerTime,
     purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
-    waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, zones,
+    waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, seamMode: S.wall.spiral === false ? 'aligned' : 'spiral', zones,
     pattern: { cols: S.pattern.cols, rows: S.pattern.rows, data: Uint8Array.from(S.pattern.data), size: isSized(S.pattern) ? Float32Array.from(S.pattern.size) : null, stagger: !!S.pattern.stagger },
     ...S.place, ...S.bead, calib: S.bead.calib, jobName: S.name, beadColourMode: S.colour.beadMode,
     bands: S.colour.bands.map(b => ({ z: b.z, slot: b.slot, label: S.colour.slots[b.slot - 1].name })),
