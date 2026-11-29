@@ -22,7 +22,7 @@
 The start/end code, filament-change sequences and `.gcode.3mf` structure come from real Bambu Studio 02.08 exports for these printers.
 
 ## Sample motifs
-Built-in samples, printed as halftone beads (full beads inside the shape, smaller beads only where the outline cuts through) on a 2 mm grid: **UAE flag** (default; white wall with red, green and black beads), **Palm** (from the Fasthaus palm logo), **Camel**, **Falcon**, **Dallah**, **Wind tower**, **Sun**, **Dhow** and **Sadu band** (one colour on a Sand wall).
+Built-in samples, printed as halftone beads on a 2 mm grid: **UAE flag** (default; white wall with red, green and black beads), **Palm** (from the Fasthaus palm logo) and **Camel**.
 
 ![Samples](assets/samples.png)
 
