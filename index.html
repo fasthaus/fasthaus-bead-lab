@@ -444,6 +444,7 @@ M84
   // pattern: {cols, rows, data:Uint8Array(cols*rows) 0=empty, 1..4 filament slot}
   function placeBeads(shape, P, S, layers) {
     const beads = [];
+    let placed = 0;
     const { cols, rows, data } = P;
     const reps = Math.max(1, S.repeat | 0);
     const sized = !!(P.size && P.size.length === data.length);
@@ -451,8 +452,11 @@ M84
     for (let j = 0; j < rows; j++) {
       const zRow = S.patternZ + ((rows - 1) / 2 - j) * S.pitchV;
       if (zRow < layers.wallStartZ || zRow > layers.topZ) continue;
-      const li = layers.nearest(zRow);
-      const zl = layers.z[li];
+      // a bead is built over beadH layers so it protrudes; its base sits so the stack is centred on the row height
+      const layerH = (layers.z[1] - layers.z[0]) || 0.25, rowGap = Math.max(1, Math.floor(S.pitchV / layerH * 0.6));
+      const nH = Math.max(1, Math.min((S.beadH | 0) || 1, rowGap));
+      const base = layers.nearest(zRow - (nH - 1) * layerH / 2);
+      const zl = layers.z[base];
       for (let rpt = 0; rpt < reps; rpt++) {
         const th0 = (S.patternAngle * Math.PI / 180) + rpt * TAU / reps;
         const rLoc = shape.radius(th0, zl) || shape.meanRadius(zl);
@@ -466,10 +470,14 @@ M84
             const f = Math.max(0, Math.min(1, P.size[j * cols + col] || 0));
             d = dMin + (dMax - dMin) * f; dwell = S.dwell * d / Math.max(dMax, 0.1);
           }
-          beads.push({ layer: li, theta: th, slot: v, row: j, d, dwell });
+          let levels = 0;
+          for (let k = 0; k < nH; k++) { const lk = base + k; if (lk >= layers.z.length || layers.z[lk] > layers.topZ) break; levels++; }
+          for (let k = 0; k < levels; k++) beads.push({ layer: base + k, theta: th, slot: v, row: j, d, dwell: k === levels - 1 ? dwell : 0, nH: levels, kH: k });
+          if (levels) placed++;
         }
       }
     }
+    beads.placed = placed;
     return beads;
   }
 
@@ -625,19 +633,20 @@ M84
       retracted = false; Y = pr.kind === 'p2s' ? 256 : 128; X = pr.kind === 'p2s' ? X : -48.2; Z = zl + 3; pendingPrime = true;
     }
     // inside the wall at the same angle: blobs from priming land inside the cup, not on the outside face
+    const insetD = Math.max(lw * 1.6, (S.nozzle || 0.4) * 3 + lw); // keep the prime well inside the wall (more for big nozzles)
     const inner = (x, y, d) => { const a = Math.atan2(y - cy, x - cx), r = Math.hypot(x - cx, y - cy); return [cx + (r - d) * Math.cos(a), cy + (r - d) * Math.sin(a)]; };
     function returnTo(x, y, zl) { // after a change: travel over, drop inside the wall, prime there, slide onto the wall
-      const [ix, iy] = inner(x, y, lw * 1.6);
+      const [ix, iy] = inner(x, y, insetD);
       move(ix, iy, Z, 0, S.travelSpeed * 60);
       move(ix, iy, zl, 0, 3000);
-      out.push('G1 E2 F1800');
+      out.push('G1 E' + f3(Math.min(2, 0.8 + (S.nozzle || 0.4))) + ' F1800'); // smaller prime; big nozzles ooze enough already
       pendingPrime = false; retracted = false;
       move(x, y, zl, 0, 1800);
     }
     function approachWall(x, y, zl) { // start of a wall loop after a travel: unretract inside the wall, then step out onto it
       const L = Math.hypot(x - X, y - Y);
       if (L <= 2 && !retracted) { move(x, y, zl, 0, S.travelSpeed * 60); return; }
-      const [ix, iy] = inner(x, y, lw * 1.6), zt = Math.max(Z, zl) + 0.4;
+      const [ix, iy] = inner(x, y, insetD), zt = Math.max(Z, zl) + 0.4;
       retract(); move(X, Y, zt, 0, 1200); move(ix, iy, zt, 0, S.travelSpeed * 60); move(ix, iy, zl, 0, 1200); unretract(true);
       move(x, y, zl, 0, 1800);
     }
@@ -650,7 +659,8 @@ M84
     function doBead(b, w, zl) { // nozzle is at wall point w, height zl, unretracted
       const ox = Math.cos(w[2]), oy = Math.sin(w[2]);
       const bx = w[0] + ox * S.stepOut, by = w[1] + oy * S.stepOut, bz = zl + S.beadZ;
-      const vol = Math.PI / 6 * b.d ** 3 * S.beadFlow;
+      const nH = b.nH || 1;
+      const vol = Math.PI / 6 * b.d ** 3 * S.beadFlow / nH; // same total plastic, spread over the stack so the bead is taller, not wider
       const eB = vol / FIL_A;
       const fB = Math.max(30, S.beadRate / FIL_A * 60);
       const share = Math.min(0.9, Math.max(0, S.beadVisible || 0));
@@ -823,7 +833,7 @@ M84
     for (let i = 1; i < z.length; i++) { const dr = shape.meanRadius(z[i]) - shape.meanRadius(z[i - 1]); maxOver = Math.max(maxOver, Math.atan2(dr, h) * 180 / Math.PI); }
     if (maxOver > 45) W('bad', `Wall leans out up to ${maxOver.toFixed(0)}° — over 45° a single wall will sag.`);
     else if (maxOver > 30) W('warn', `Wall leans out up to ${maxOver.toFixed(0)}°. Fine for plain wall; beads there may droop.`);
-    const skipped = S.pattern && !S.calibration ? S.pattern.data.reduce((a, v) => a + (v ? 1 : 0), 0) * Math.max(1, S.repeat | 0) - beads.length : 0;
+    const skipped = S.pattern && !S.calibration ? S.pattern.data.reduce((a, v) => a + (v ? 1 : 0), 0) * Math.max(1, S.repeat | 0) - (beads.placed ?? beads.length) : 0;
     if (skipped > 0) W('warn', `${skipped} beads fall above or below the wall and were left out. Move the pattern or reduce its size.`);
 
     // multi-colour cost (informational)
@@ -837,7 +847,11 @@ M84
       if (distinct.size) {
         if (S.beadColourMode === 'ams' && !amsTpl) W('bad', `No verified AMS change sequence for the ${pr.name} with a ${S.nozzle} mm nozzle. Export a 2-colour .gcode.3mf for it from Bambu Studio to add it.`);
         else if (S.beadColourMode === 'ams' && !useAms) W('bad', `${mat.name} can't be swapped through the AMS here. Use PLA or PETG for multi-colour beads.`);
-        else if (S.beadColourMode === 'ams') W('info', `AMS: ${swapsDone} filament changes across ${mcLayers} layers, about ${(swapsDone * flushVol / 1000 * mat.density).toFixed(0)} g of purge and +${(swapsDone * S.swapSec / 60).toFixed(0)} min. Load slot 1 (wall) in AMS slot 1, then slots 2–4 in AMS slots 2–4.`);
+        else if (S.beadColourMode === 'ams') {
+          const purge = (swapsDone * flushVol / 1000 * mat.density).toFixed(0), extra = (swapsDone * S.swapSec / 60).toFixed(0);
+          if (swapsDone > 12) W('warn', `AMS here means ${swapsDone} filament changes (one nozzle, so each is a cut-and-flush): about ${purge} g of purge and +${extra} min, and a prime mark at each return. For a scattered design like this, "Beads in wall filament" prints clean raised beads with no changes. Use AMS mainly for a few colour bands.`);
+          else W('info', `AMS: ${swapsDone} filament changes across ${mcLayers} layers, about ${purge} g of purge and +${extra} min. Load slot 1 (wall) in AMS slot 1, then slots 2–4 in AMS slots 2–4.`);
+        }
         else W('info', `This pattern uses ${distinct.size + 1} colours. Printed with AMS swaps it would need about ${swaps} swaps across ${mcLayers} layers (~${(swaps * flushVol / 1000 * mat.density).toFixed(0)} g purge, +${(swaps * S.swapSec / 60).toFixed(0)} min on a ${st0.toFixed(0)} g part). Beads are exported in the wall filament.`);
       }
     }
@@ -1335,7 +1349,7 @@ const DEF = {
   pattern: toPat(SAMPLES['UAE flag']),
   place: { scale: 100, scaleBeads: true, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
-  bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
+  bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, beadH: 2, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
   colour: { beadMode: 'single', slots: clone(FLAG_SLOTS), bands: [] },
   print: { printer: 'p2s', format: '3mf', nozzle: 0.4, layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, flow: 1, bottomLayers: 4, wallSpeed: 25, firstSpeed: 15, travelSpeed: 150, minLayerTime: 8, purgeG: 0.5, flushVol: 450, swapSec: 45 },
   material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
@@ -1409,6 +1423,7 @@ fields('sizeVarF', [
   { p: 'bead.sizeMax', l: 'Largest bead', u: 'mm', min: 0.8, max: 5, st: 0.1 },
 ]);
 fields('beadFields', [
+  { p: 'bead.beadH', l: 'Bead height', u: 'layers', min: 1, max: 5, st: 1 },
   { p: 'bead.beadFlow', l: 'Bead plastic ×', u: '', min: 0.4, max: 2, st: 0.05 },
   { p: 'bead.beadRate', l: 'Push rate', u: 'mm³/s', min: 0.5, max: 8, st: 0.1 },
   { p: 'bead.dwell', l: 'Pause after bead (largest bead)', u: 's', min: 0, max: 3, st: 0.1 },
@@ -1447,9 +1462,9 @@ fields('matFields', [
 $('printerSel').innerHTML = Object.entries(E.PRINTERS).map(([k, v]) => `<option value="${k}">${esc(v.name)} — ${v.bed[0]}×${v.bed[1]}×${v.maxZ}</option>`).join('');
 $('matSel').innerHTML = Object.entries(E.MATERIALS).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
 const NOZZLE_PRESETS = {
-  0.4: { print: { layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, wallSpeed: 25 }, bead: { beadD: 2.4, stepOut: 0.9, sizeMin: 1.2, sizeMax: 1.9 }, calib: { dMin: 1.2, dMax: 3.0 }, vary: 2.0, place: { pitchH: 3, pitchV: 3 }, wall: { waveAmp: 0.35, waveLength: 1.6 } },
-  0.6: { print: { layerH: 0.3, firstLayerH: 0.3, lineWidth: 0.7, wallSpeed: 18 }, bead: { beadD: 3.0, stepOut: 1.1, sizeMin: 1.6, sizeMax: 2.6 }, calib: { dMin: 1.6, dMax: 3.6 }, vary: 2.7, place: { pitchH: 3.8, pitchV: 3.8 }, wall: { waveAmp: 0.5, waveLength: 2.2 } },
-  0.8: { print: { layerH: 0.4, firstLayerH: 0.4, lineWidth: 0.9, wallSpeed: 12 }, bead: { beadD: 3.6, stepOut: 1.3, sizeMin: 2.0, sizeMax: 3.2 }, calib: { dMin: 2.0, dMax: 4.2 }, vary: 3.3, place: { pitchH: 4.5, pitchV: 4.5 }, wall: { waveAmp: 0.6, waveLength: 2.8 } },
+  0.4: { print: { layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, wallSpeed: 25 }, bead: { beadD: 2.4, stepOut: 0.9, beadH: 2, sizeMin: 1.2, sizeMax: 1.9 }, calib: { dMin: 1.2, dMax: 3.0 }, vary: 2.0, place: { pitchH: 3, pitchV: 3 }, wall: { waveAmp: 0.35, waveLength: 1.6 } },
+  0.6: { print: { layerH: 0.3, firstLayerH: 0.3, lineWidth: 0.7, wallSpeed: 18 }, bead: { beadD: 3.0, stepOut: 1.1, beadH: 2, sizeMin: 1.6, sizeMax: 2.6 }, calib: { dMin: 1.6, dMax: 3.6 }, vary: 2.7, place: { pitchH: 3.8, pitchV: 3.8 }, wall: { waveAmp: 0.5, waveLength: 2.2 } },
+  0.8: { print: { layerH: 0.4, firstLayerH: 0.4, lineWidth: 0.9, wallSpeed: 12 }, bead: { beadD: 3.6, stepOut: 1.3, beadH: 3, sizeMin: 2.0, sizeMax: 3.2 }, calib: { dMin: 2.0, dMax: 4.2 }, vary: 3.3, place: { pitchH: 4.5, pitchV: 4.5 }, wall: { waveAmp: 0.6, waveLength: 2.8 } },
 };
 const pkey = () => E.profileKey(S.print.printer, S.print.nozzle);
 // spacing that suits the current pattern: varied sizes sit on a finer grid; staggered rows sit closer vertically
@@ -1843,6 +1858,8 @@ function patInfo() {
   $('patInfo').textContent = `${p.cols} × ${p.rows} grid · ${n} beads · ${((p.cols + (p.stagger ? 0.5 : 0)) * pH).toFixed(0)} × ${(p.rows * pV).toFixed(0)} mm on the wall` +
     (sized ? ` · beads ${(S.bead.sizeMin * k).toFixed(1)}–${(Math.max(S.bead.sizeMin, S.bead.sizeMax) * k).toFixed(1)} mm` : ` · beads ${(S.bead.beadD * k).toFixed(1)} mm`) + (p.stagger ? ' · staggered' : '') + (sc !== 100 ? ` · scaled to ${sc}%` + (k === 1 ? ' (redrawn with more/fewer beads; the editor shows 100%)' : ' (beads and spacing scaled too)') : '');
   $('sizeVar').hidden = !sized; $('sizeEq').hidden = sized;
+  const bh = Math.max(1, S.bead.beadH | 0);
+  if (bh > 1) $('patInfo').textContent += ` · beads ${bh} layers tall (~${(bh * S.print.layerH).toFixed(1)} mm)`;
 }
 
 // tabs
