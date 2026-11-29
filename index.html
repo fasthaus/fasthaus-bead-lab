@@ -1324,7 +1324,7 @@ const DEF = {
   name: 'uae-flag-cup',
   model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80 },
   pattern: toPat(SAMPLES['UAE flag']),
-  place: { pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
+  place: { scale: 100, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
   bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
   colour: { beadMode: 'single', slots: clone(FLAG_SLOTS), bands: [] },
@@ -1332,7 +1332,7 @@ const DEF = {
   material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
 };
 let S = Object.assign(clone(DEF), store.get('state', {}));
-S.bead = Object.assign(clone(DEF.bead), S.bead); S.wall = Object.assign(clone(DEF.wall), S.wall); // fill in settings added since the state was saved
+S.bead = Object.assign(clone(DEF.bead), S.bead); S.wall = Object.assign(clone(DEF.wall), S.wall); S.place = Object.assign(clone(DEF.place), S.place); // fill in settings added since the state was saved
 if (S.colour && S.colour.slots && S.colour.slots.map(s => s.name).join() === 'Cream,Raspberry,Leaf,Blue') S.colour.slots = clone(FLAG_SLOTS); // old default palette → current default
 for (const k of Object.keys(DEF)) if (typeof DEF[k] === 'object' && !Array.isArray(DEF[k])) S[k] = Object.assign(clone(DEF[k]), S[k] || {});
 let gcodeStore = store.get('gcode', {});
@@ -1372,6 +1372,7 @@ fields('cupFields', [
 ]);
 fields('stlFields', [{ p: 'model.stlHeight', l: 'Scale to height', u: 'mm', min: 20, max: 250, st: 1 }]);
 fields('placeFields', [
+  { p: 'place.scale', l: 'Design scale', u: '%', min: 25, max: 300, st: 5 },
   { p: 'place.patternZ', l: 'Pattern centre height', u: 'mm', min: 0, max: 250, st: 0.5 },
   { p: 'place.patternAngle', l: 'Pattern angle', u: '°', min: 0, max: 359, st: 1 },
   { p: 'place.repeat', l: 'Repeat around', u: '×', min: 1, max: 12, st: 1 },
@@ -1510,7 +1511,7 @@ const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $(
 
 // samples
 $('samples').innerHTML = Object.keys(SAMPLES).map(k => `<button data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('');
-$('samples').querySelectorAll('button').forEach(b => b.onclick = () => { pushUndo(); S.pattern = toPat(SAMPLES[b.dataset.k]); S.colour.slots = clone(SAMPLES[b.dataset.k].slots || UAE_SLOTS); renderSlots(); fitSpacing(); syncAll(); $('convBox').hidden = true; $('jobName').value = b.dataset.k.toLowerCase().replace(/\s+/g, '-') + '-cup'; changed(); drawEditor(); });
+$('samples').querySelectorAll('button').forEach(b => b.onclick = () => { pushUndo(); S.pattern = toPat(SAMPLES[b.dataset.k]); S.place.scale = 100; S.colour.slots = clone(SAMPLES[b.dataset.k].slots || UAE_SLOTS); renderSlots(); fitSpacing(); syncAll(); $('convBox').hidden = true; $('jobName').value = b.dataset.k.toLowerCase().replace(/\s+/g, '-') + '-cup'; changed(); drawEditor(); });
 
 // colour slots
 function renderSlots() {
@@ -1692,7 +1693,7 @@ function loadImageFile(file) {
     const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * k)); cv.height = Math.max(1, Math.round(im.height * k));
     const c = cv.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(im, 0, 0, cv.width, cv.height);
     const id = c.getImageData(0, 0, cv.width, cv.height);
-    srcImg = { width: id.width, height: id.height, data: id.data, scaled: false }; conv.autoFit = true;
+    srcImg = { width: id.width, height: id.height, data: id.data, scaled: false }; conv.autoFit = true; S.place.scale = 100; syncAll();
     const th = $('srcThumb').getContext('2d'), s = Math.min(160 / cv.width, 160 / cv.height);
     th.fillStyle = '#fff'; th.fillRect(0, 0, 160, 160); th.imageSmoothingEnabled = false; th.drawImage(cv, 0, 0, cv.width * s, cv.height * s);
     $('convBox').hidden = false; pushUndo();
@@ -1796,11 +1797,39 @@ $('applySize').onclick = () => mutate(p => {
   for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) { const ni = i + oc, nj = j + or; if (ni >= 0 && nj >= 0 && ni < nc && nj < nr) { d[nj * nc + ni] = p.data[j * p.cols + i]; if (sz) sz[nj * nc + ni] = p.size[j * p.cols + i]; } }
   Object.assign(p, { cols: nc, rows: nr, data: d }); if (sz) p.size = sz;
 });
+// ---------- design scale ----------
+// The pattern you edit stays at 100%. For the preview and the export it is redrawn at the chosen scale with more or
+// fewer beads of the same printable size: each bead is painted as a cell in its slot's key colour, then the picture is
+// re-beaded with the halftone method on the new grid. Slots stay as they were.
+const KEY = [[230, 25, 75], [60, 180, 75], [0, 130, 200], [245, 130, 48]]; // far-apart colours, one per slot
+let scaleCache = { key: '', p: null };
+function scaledPattern() {
+  const p = S.pattern, sc = Math.max(10, +S.place.scale || 100);
+  if (Math.abs(sc - 100) < 0.5) return p;
+  const key = sc + '|' + S.place.pitchH + '|' + S.place.pitchV + '|' + p.cols + 'x' + p.rows + '|' + p.data.join('') + '|' + (p.size || []).join(',') + '|' + !!p.stagger;
+  if (scaleCache.key === key) return scaleCache.p;
+  const c = 16, ch = c * S.place.pitchV / S.place.pitchH, w = Math.ceil((p.cols + (p.stagger ? 0.5 : 0)) * c), h = Math.ceil(p.rows * ch);
+  const d = new Uint8ClampedArray(w * h * 4), sized = isSized(p);
+  for (let j = 0; j < p.rows; j++) for (let i = 0; i < p.cols; i++) {
+    const k = j * p.cols + i, v = p.data[k]; if (!v) continue;
+    const sz = sized ? (p.size[k] || 0) : 1, f = sz >= 0.5 ? 1 : 0.6 + 0.8 * sz /* only true edge beads are drawn smaller */, x0 = (i + (p.stagger && j % 2 ? 0.5 : 0)) * c, y0 = j * ch;
+    const xa = Math.round(x0 + c * (1 - f) / 2), xb = Math.round(x0 + c * (1 + f) / 2), ya = Math.round(y0 + ch * (1 - f) / 2), yb = Math.round(y0 + ch * (1 + f) / 2), col = KEY[(v - 1) % 4];
+    for (let y = Math.max(0, ya); y < Math.min(h, yb); y++) for (let x = Math.max(0, xa); x < Math.min(w, xb); x++) { const q = (y * w + x) * 4; d[q] = col[0]; d[q + 1] = col[1]; d[q + 2] = col[2]; d[q + 3] = 255; }
+  }
+  const used = [...new Set(p.data.filter(Boolean))];
+  const r = E.imageToBeads({ width: w, height: h, data: d }, { mode: 'tone', cols: Math.max(2, Math.round(p.cols * sc / 100)), pitchH: S.place.pitchH, pitchV: S.place.pitchV, stagger: !!p.stagger,
+    dMin: S.bead.sizeMin, dMax: S.bead.sizeMax, colors: Math.min(4, used.length), threshold: 128, bgMode: 'alpha' });
+  // key colour → original slot
+  const toSlot = r.centers.map(hx => { const q = [1, 3, 5].map(o => parseInt(hx.slice(o, o + 2), 16)); let best = used[0], bd = Infinity; for (const s of used) { const kc = KEY[(s - 1) % 4], dd = (q[0] - kc[0]) ** 2 + (q[1] - kc[1]) ** 2 + (q[2] - kc[2]) ** 2; if (dd < bd) { bd = dd; best = s; } } return best; });
+  const out = { cols: r.cols, rows: r.rows, data: Array.from(r.data, v => v ? toSlot[v - 2] : 0), stagger: !!p.stagger };
+  if (sized) out.size = r.size; else out.data = out.data.map((v, k) => v && r.size[k] >= 0.35 ? v : 0); // even-bead designs stay even
+  scaleCache = { key, p: out }; return out;
+}
 function patInfo() {
-  const p = S.pattern, n = p.data.filter(Boolean).length;
-  const sized = isSized(p);
+  const p = scaledPattern(), n = p.data.filter(Boolean).length;
+  const sized = isSized(p), sc = Math.round(+S.place.scale || 100);
   $('patInfo').textContent = `${p.cols} × ${p.rows} grid · ${n} beads · ${((p.cols + (p.stagger ? 0.5 : 0)) * S.place.pitchH).toFixed(0)} × ${(p.rows * S.place.pitchV).toFixed(0)} mm on the wall` +
-    (sized ? ` · beads ${S.bead.sizeMin.toFixed(1)}–${Math.max(S.bead.sizeMin, S.bead.sizeMax).toFixed(1)} mm` : '') + (p.stagger ? ' · staggered' : '');
+    (sized ? ` · beads ${S.bead.sizeMin.toFixed(1)}–${Math.max(S.bead.sizeMin, S.bead.sizeMax).toFixed(1)} mm` : '') + (p.stagger ? ' · staggered' : '') + (sc !== 100 ? ` · scaled to ${sc}% (the editor shows 100%)` : '');
   $('sizeVar').hidden = !sized; $('sizeEq').hidden = sized;
 }
 
@@ -1899,7 +1928,7 @@ function cfg() {
     bottomLayers: S.print.bottomLayers, wallSpeed: S.print.wallSpeed, firstSpeed: S.print.firstSpeed, travelSpeed: S.print.travelSpeed, minLayerTime: S.print.minLayerTime,
     purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
     waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, seamMode: S.wall.spiral === false ? 'aligned' : 'spiral', zones,
-    pattern: { cols: S.pattern.cols, rows: S.pattern.rows, data: Uint8Array.from(S.pattern.data), size: isSized(S.pattern) ? Float32Array.from(S.pattern.size) : null, stagger: !!S.pattern.stagger },
+    pattern: (P => ({ cols: P.cols, rows: P.rows, data: Uint8Array.from(P.data), size: isSized(P) ? Float32Array.from(P.size) : null, stagger: !!P.stagger }))(scaledPattern()),
     ...S.place, ...S.bead, calib: S.bead.calib, jobName: S.name, beadColourMode: S.colour.beadMode,
     bands: S.colour.bands.map(b => ({ z: b.z, slot: b.slot, label: S.colour.slots[b.slot - 1].name })),
     startGcode: g.start || null, endGcode: g.end || null,
