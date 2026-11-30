@@ -125,8 +125,9 @@ table.cal td,table.cal th{border:1px solid var(--line);padding:2px 6px;text-alig
     <button class="btn small" id="openEditor">Edit pixels</button>
   </details>
   <details open><summary>2 · Model</summary>
-    <div class="seg" id="modelSrc"><button data-v="cup" aria-pressed="true">Cup generator</button><button data-v="stl" aria-pressed="false">Import STL</button></div>
+    <div class="seg" id="modelSrc"><button data-v="cup" aria-pressed="true">Cup generator</button><button data-v="panel" aria-pressed="false">Flat panel</button><button data-v="stl" aria-pressed="false">Import STL</button></div>
     <div id="cupFields"></div>
+    <div id="panelBox" hidden><div id="panelFields"></div><p class="hint">A flat plaque printed standing, with a wedge foot. The front face is plain and carries the beads. It prints as a single-wall shell (like the cups), so a wide front may flex — brim on, and keep it standing.</p></div>
     <div id="stlBox" hidden>
       <div class="dropz" id="dropStl">Drop an STL or <button class="btn small" id="pickStl">Choose STL</button><input type="file" id="fileStl" accept=".stl" hidden></div>
       <p class="hint" id="stlInfo">Best for shells that are one outline around the centre at every height: cups, vases, shades, bases.</p>
@@ -329,6 +330,28 @@ M84
     };
   }
 
+  // flat standing panel: rectangle cross-section, front face flat at +yf, back face steps out to -yb(z) for a wedge foot
+  function panelShape(o) {
+    const H = o.height, a = o.width / 2, yf = o.thickness / 2;
+    const footH = Math.max(0, o.footH || 0), extra = Math.max(0, (o.footDepth || o.thickness) - o.thickness);
+    const ybAt = z => yf + (footH > 0 && z < footH ? extra * (1 - z / footH) : 0); // back face distance from centre
+    return {
+      kind: 'panel', H, a, yf, footH,
+      radius(theta, z) { // ray from centre to the rectangle x∈[-a,a], y∈[-yb,+yf]
+        const c = Math.cos(theta), s = Math.sin(theta), yb = ybAt(z);
+        const tx = Math.abs(c) < 1e-9 ? Infinity : (c > 0 ? a : -a) / c;
+        const ty = Math.abs(s) < 1e-9 ? Infinity : (s > 0 ? yf : -yb) / s;
+        return Math.min(tx, ty);
+      },
+      meanRadius(z) { let s = 0; for (let i = 0; i < 48; i++) s += this.radius(i / 48 * TAU, z); return s / 48; },
+      // map a front-face X (−a..a) to the angle and outward normal used for a bead
+      faceAngle(x) { return Math.atan2(yf, x); },
+      normal() { return [0, 1]; },
+      outline(z, d) { const yb = ybAt(z), A = a + d, F = yf + d, B = yb + d; return [[A, F], [-A, F], [-A, -B], [A, -B]]; },
+      coverage() { return 1; },
+    };
+  }
+
   // tris: Float32Array of 9*n (x,y,z per vertex), already oriented Z-up
   function stlShape(tris, opts = {}) {
     const n = tris.length / 9;
@@ -446,7 +469,8 @@ M84
     const beads = [];
     let placed = 0;
     const { cols, rows, data } = P;
-    const reps = Math.max(1, S.repeat | 0);
+    const panel = shape.kind === 'panel';
+    const reps = panel ? 1 : Math.max(1, S.repeat | 0);
     const sized = !!(P.size && P.size.length === data.length);
     const dMin = S.sizeMin || S.beadD, dMax = Math.max(dMin, S.sizeMax || S.beadD);
     for (let j = 0; j < rows; j++) {
@@ -463,8 +487,10 @@ M84
         for (let c = 0; c < cols; c++) {
           const col = S.mirror ? cols - 1 - c : c;
           const v = data[j * cols + col]; if (!v) continue;
-          const sArc = (c - (cols - 1) / 2 + (P.stagger && j % 2 ? (S.mirror ? -0.5 : 0.5) : 0)) * S.pitchH;
-          const th = ((th0 + sArc / rLoc) % TAU + TAU) % TAU;
+          const cc = c - (cols - 1) / 2 + (P.stagger && j % 2 ? (S.mirror ? -0.5 : 0.5) : 0);
+          let th, nx, ny;
+          if (panel) { const x = cc * S.pitchH; if (Math.abs(x) > shape.a - 1e-6) continue; th = shape.faceAngle(x); const nn = shape.normal(); nx = nn[0]; ny = nn[1]; }
+          else { th = ((th0 + cc * S.pitchH / rLoc) % TAU + TAU) % TAU; }
           let d = S.beadD, dwell = S.dwell;
           if (sized) { // varied sizes: 0..1 → smallest..largest bead; smaller beads pause for less time
             const f = Math.max(0, Math.min(1, P.size[j * cols + col] || 0));
@@ -472,7 +498,7 @@ M84
           }
           let levels = 0;
           for (let k = 0; k < nH; k++) { const lk = base + k; if (lk >= layers.z.length || layers.z[lk] > layers.topZ) break; levels++; }
-          for (let k = 0; k < levels; k++) beads.push({ layer: base + k, theta: th, slot: v, row: j, d, dwell: k === levels - 1 ? dwell : 0, nH: levels, kH: k });
+          for (let k = 0; k < levels; k++) beads.push({ layer: base + k, theta: th, slot: v, row: j, d, dwell: k === levels - 1 ? dwell : 0, nH: levels, kH: k, nx, ny });
           if (levels) placed++;
         }
       }
@@ -657,7 +683,7 @@ M84
       retract(); move(X, Y, zl + S.beadLift, 0, 1200); move(x, y, zl + S.beadLift, 0, S.travelSpeed * 60); move(x, y, zl, 0, 1200); unretract();
     }
     function doBead(b, w, zl) { // nozzle is at wall point w, height zl, unretracted
-      const ox = Math.cos(w[2]), oy = Math.sin(w[2]);
+      const ox = b.nx !== undefined ? b.nx : Math.cos(w[2]), oy = b.ny !== undefined ? b.ny : Math.sin(w[2]);
       const bx = w[0] + ox * S.stepOut, by = w[1] + oy * S.stepOut, bz = zl + S.beadZ;
       const nH = b.nH || 1;
       const vol = Math.PI / 6 * b.d ** 3 * S.beadFlow / nH; // same total plastic, spread over the stack so the bead is taller, not wider
@@ -679,10 +705,20 @@ M84
       move(w[0], w[1], zl, 0, 1200);
       unretract();
       out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
-      prevBeads.push((w[3] + S.stepOut) * Math.cos(w[2]), (w[3] + S.stepOut) * Math.sin(w[2]), zl - b.d * 0.3, b.d, b.slot);
+      prevBeads.push(bx - cx, by - cy, zl - b.d * 0.3, b.d, b.slot);
     }
     const fanOnLayer = 2;
     let layerTimeSum = 0, firstLayerSec = 0;
+    // brim for the standing panel: a few straight outlines around the base for bed grip and stability
+    if (shape.kind === 'panel' && (S.brim | 0) > 0) {
+      out.push('; FEATURE: Brim');
+      for (let k = (S.brim | 0); k >= 1; k--) {
+        const pts = shape.outline(z[0], k * lw).map(p => [p[0] + cx, p[1] + cy]);
+        travel(pts[0][0], pts[0][1], z[0]);
+        for (let i = 1; i <= pts.length; i++) { const p = pts[i % pts.length]; move(p[0], p[1], z[0], eFor(Math.hypot(p[0] - X, p[1] - Y), lw, h1), (S.firstSpeed || 15) * 60); }
+      }
+      retract();
+    }
     for (let li = 0; li < z.length; li++) {
       const zl = z[li], isFirst = li === 0, isBottom = li < nBottom;
       const speed = isFirst ? S.firstSpeed : S.wallSpeed;
@@ -1298,7 +1334,7 @@ M84
     ];
     return { files, md5: sum, bytes: gbytes.length };
   }
-  return { PRINTERS, MATERIALS, setTemplates, profile, profileKey, gcode3mf, md5, p2sChange, a1Change, DEFAULT_START, DEFAULT_END, cupShape, stlShape, parseSTL, orient, generate, imageToPattern, imageToBeads, pixelArtToPattern, detectPeriod, edginess, fromRows, minBead, zip, crc32 };
+  return { PRINTERS, MATERIALS, setTemplates, profile, profileKey, gcode3mf, md5, p2sChange, a1Change, DEFAULT_START, DEFAULT_END, cupShape, stlShape, panelShape, parseSTL, orient, generate, imageToPattern, imageToBeads, pixelArtToPattern, detectPeriod, edginess, fromRows, minBead, zip, crc32 };
 })();
 if (typeof module !== 'undefined') module.exports = BeadEngine;
 
@@ -1345,7 +1381,7 @@ const isSized = p => !!(p && p.size && p.size.length === p.data.length);
 // ---------- state ----------
 const DEF = {
   name: 'uae-flag-cup',
-  model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80 },
+  model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80, pWidth: 124, pHeight: 172, pThick: 5, pFootDepth: 26, pFootH: 34, brim: 6 },
   pattern: toPat(SAMPLES['UAE flag']),
   place: { scale: 100, scaleBeads: true, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
@@ -1394,6 +1430,14 @@ fields('cupFields', [
   { p: 'model.bulge', l: 'Belly (±)', u: 'mm', min: -20, max: 20, st: 0.5 },
 ]);
 fields('stlFields', [{ p: 'model.stlHeight', l: 'Scale to height', u: 'mm', min: 20, max: 250, st: 1 }]);
+fields('panelFields', [
+  { p: 'model.pWidth', l: 'Panel width', u: 'mm', min: 40, max: 230, st: 1 },
+  { p: 'model.pHeight', l: 'Panel height', u: 'mm', min: 40, max: 250, st: 1 },
+  { p: 'model.pThick', l: 'Plate thickness', u: 'mm', min: 3, max: 12, st: 0.5 },
+  { p: 'model.pFootDepth', l: 'Foot depth (base)', u: 'mm', min: 5, max: 60, st: 1 },
+  { p: 'model.pFootH', l: 'Foot height', u: 'mm', min: 0, max: 80, st: 1 },
+  { p: 'model.brim', l: 'Brim loops', u: '', min: 0, max: 20, st: 1 },
+]);
 fields('placeFields', [
   { p: 'place.scale', l: 'Design scale', u: '%', min: 25, max: 300, st: 5 },
   { p: 'place.scaleBeads', l: 'Scale beads and spacing with the design', type: 'chk' },
@@ -1532,7 +1576,12 @@ function beadModeHint() {
         : 'No change sequence for this printer and nozzle yet.')
     : 'Every bead prints in the loaded wall filament, which is what the exported G-code does. The preview shows them that way too. Design colours are kept in the pattern editor.';
 }
-const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $('cupFields').hidden = v !== 'cup'; $('stlBox').hidden = v !== 'stl'; if (v === 'stl' && !stlTris) $('stlInfo').textContent = 'Choose an STL to texture. Until then the cup generator is shown.'; changed(); });
+const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $('cupFields').hidden = v !== 'cup'; $('panelBox').hidden = v !== 'panel'; $('stlBox').hidden = v !== 'stl'; if (v === 'panel') enterPanel(); if (v === 'stl' && !stlTris) $('stlInfo').textContent = 'Choose an STL to texture. Until then the cup generator is shown.'; changed(); });
+// panel mode: plain flat wall, one repeat, pattern centred up the plate
+function enterPanel() {
+  S.wall = Object.assign(clone(S.wall), { waveAmp: 0, ribsH: 0, smoothTop: 0, spiral: true });
+  S.place.repeat = 1; S.place.patternZ = S.model.pHeight / 2; fitSpacing();
+}
 
 // samples
 $('samples').innerHTML = Object.keys(SAMPLES).map(k => `<button data-k="${esc(k)}" aria-pressed="false">${esc(k)}</button>`).join('');
@@ -1599,7 +1648,8 @@ function cropImage(img) {
 // beads across that make a varied-size design fit the wall: ~80% of the textured height, and one repeat's share of the way round
 function fitCols(img) {
   const pz = NOZZLE_PRESETS[S.print.nozzle] || { vary: 2 }, h = pz.vary, v = conv.stagger ? h * 0.866 : h;
-  const wallH = (S.model.src === 'stl' ? S.model.stlHeight : S.model.height) - (S.wall.ribsH || 0) - (S.wall.smoothTop || 0);
+  if (S.model.src === 'panel') return Math.max(6, Math.min(140, Math.floor((S.model.pWidth - 10) / h))); // fit the flat front, 5 mm border each side
+  const wallH = (S.model.src === 'stl' ? S.model.stlHeight : S.model.src === 'panel' ? S.model.pHeight : S.model.height) - (S.wall.ribsH || 0) - (S.wall.smoothTop || 0);
   const around = Math.PI * Math.min(S.model.dBottom, S.model.dTop) / Math.max(1, S.place.repeat) * 0.85;
   const hMM = Math.max(15, Math.min(wallH * 0.8, 70)), wMM = Math.min(around, hMM * img.width / img.height);
   return Math.max(6, Math.min(120, Math.round(Math.min(wMM, around) / h)));
@@ -1769,9 +1819,10 @@ function currentShape() {
     }
     return stlShapeCache.shape;
   }
+  if (S.model.src === 'panel') return E.panelShape({ width: S.model.pWidth, height: S.model.pHeight, thickness: S.model.pThick, footDepth: S.model.pFootDepth, footH: S.model.pFootH });
   return E.cupShape(S.model);
 }
-const shapeH = () => S.model.src === 'stl' && stlTris ? S.model.stlHeight : S.model.height;
+const shapeH = () => S.model.src === 'stl' && stlTris ? S.model.stlHeight : S.model.src === 'panel' ? S.model.pHeight : S.model.height;
 
 // ---------- pattern editor ----------
 let paintSlot = 1, undoStack = [];
@@ -1957,6 +2008,7 @@ function cfg() {
     bottomLayers: S.print.bottomLayers, wallSpeed: S.print.wallSpeed, firstSpeed: S.print.firstSpeed, travelSpeed: S.print.travelSpeed, minLayerTime: S.print.minLayerTime,
     purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
     waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, seamMode: S.wall.spiral === false ? 'aligned' : 'spiral', zones,
+    brim: S.model.src === 'panel' ? (S.model.brim | 0) : 0,
     pattern: (P => ({ cols: P.cols, rows: P.rows, data: Uint8Array.from(P.data), size: isSized(P) ? Float32Array.from(P.size) : null, stagger: !!P.stagger }))(scaledPattern()),
     ...S.place, ...S.bead, calib: S.bead.calib,
     ...(k => k === 1 ? {} : { pitchH: S.place.pitchH * k, pitchV: S.place.pitchV * k, beadD: S.bead.beadD * k, sizeMin: S.bead.sizeMin * k, sizeMax: S.bead.sizeMax * k, stepOut: S.bead.stepOut * k })(zoomK()), jobName: S.name, beadColourMode: S.colour.beadMode,
@@ -2092,7 +2144,7 @@ function initControls() {
   $('calibChk').checked = S.bead.calibration; $('calibBox').hidden = !S.bead.calibration;
   if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
   if (S.model.src === 'stl' && !stlTris) S.model.src = 'cup';
-  paintModel(); $('cupFields').hidden = S.model.src !== 'cup'; $('stlBox').hidden = S.model.src !== 'stl';
+  paintModel(); $('cupFields').hidden = S.model.src !== 'cup'; $('panelBox').hidden = S.model.src !== 'panel'; $('stlBox').hidden = S.model.src !== 'stl';
   $('jobName').value = S.name || 'bead-print';
   changed(true);
 }
