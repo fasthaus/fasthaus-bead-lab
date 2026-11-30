@@ -144,6 +144,9 @@ table.cal td,table.cal th{border:1px solid var(--line);padding:2px 6px;text-alig
     <p class="hint">Slot 1 is the wall filament.</p>
     <div class="seg" id="beadMode"><button data-v="single" aria-pressed="true">Beads in wall filament</button><button data-v="ams" aria-pressed="false">Multi-colour (AMS)</button></div>
     <p class="hint" id="beadModeHint"></p>
+    <div id="amsFields"><p class="hint" style="margin-bottom:4px"><b>Prime tower</b> — after each colour change, prime and wipe on a small tower beside the part.</p>
+      <div class="seg" id="towerSeg"><button data-v="auto" aria-pressed="true">Auto</button><button data-v="on" aria-pressed="false">On</button><button data-v="off" aria-pressed="false">Off</button></div>
+      <p class="hint" id="towerHint"></p></div>
     <div class="slots" id="slots"></div>
     <p class="hint"><b>Colour bands</b> — change the wall filament from a height upward. An AMS change in multi-colour mode, a pause for a manual swap otherwise.</p>
     <div id="bands"></div><button class="btn small" id="addBand">Add band</button>
@@ -616,13 +619,13 @@ M84
     const rotZ = ((S.modelRotZ || 0) % 360) * Math.PI / 180, rC = Math.cos(rotZ), rS = Math.sin(rotZ);
     const rot = (x, y) => rotZ ? [cx + (x - cx) * rC - (y - cy) * rS, cy + (x - cx) * rS + (y - cy) * rC] : [x, y];
     const out = [];
-    let X = 0, Y = 0, Z = 0, Etot = 0, time = 0, dist = 0, retracted = false;
+    let X = 0, Y = 0, Z = 0, Etot = 0, time = 0, dist = 0, retracted = false, forceXY = false;
     const f3 = v => (Math.round(v * 1000) / 1000).toString();
     const eFor = (len, w, hh) => (w * hh * len) / FIL_A * S.flow;
     function move(x, y, zz, e, F) {
       const dx = x - X, dy = y - Y, dz = zz - Z, L = Math.hypot(dx, dy, dz);
       let line = 'G1';
-      if (rotZ) { if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) { const [rx, ry] = rot(x, y); line += ' X' + f3(rx) + ' Y' + f3(ry); } }
+      if (forceXY || rotZ) { if (forceXY || Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) { const [rx, ry] = rot(x, y); line += ' X' + f3(rx) + ' Y' + f3(ry); } forceXY = false; }
       else { if (Math.abs(dx) > 1e-4) line += ' X' + f3(x); if (Math.abs(dy) > 1e-4) line += ' Y' + f3(y); }
       if (Math.abs(dz) > 1e-5) line += ' Z' + f3(zz);
       if (e && deretractDue) { line += ' E' + (Math.round((e + deretractDue) * 100000) / 100000); Etot += e; deretractDue = 0; }
@@ -666,12 +669,61 @@ M84
     }
 
     const footR0 = Math.max(...Array.from({ length: 36 }, (_, i) => shape.radius(i / 36 * TAU, z[0]))) + S.stepOut;
+    const amsReady = !!prof;                                   // a verified change sequence exists for this printer+nozzle
+    const amsTpl = S.beadColourMode === 'ams' && amsReady ? pr.kind : null;
+    const useAms = !!amsTpl && /^(PLA|PETG)/.test(mat.name);
+    // ---- prime tower (AMS only): after every filament change the nozzle re-primes and wipes on a small tower beside
+    // the part, so the flush ooze and the first unsteady extrusion never land on the model ----
+    const unrot = (bx, by) => rotZ ? [cx + (bx - cx) * rC + (by - cy) * rS, cy - (bx - cx) * rS + (by - cy) * rC] : [bx, by];
+    let tower = null, towerWhy = '';
+    // 'auto' (default): a tower where change ooze would show — flat panels (the prime has no hidden place to go),
+    // small beads (ooze is large next to each bead) or few beads per colour visit; cups with big, plentiful beads print
+    // clean without one (strawberry cup, P2S 0.4: 2.4 mm beads, ~24 per visit) and keep the unbroken spiral
+    const towerMode = S.primeTower === true ? 'on' : S.primeTower === false ? 'off' : (S.primeTower || 'auto');
+    let towerWanted = towerMode === 'on';
+    if (useAms && towerMode === 'auto') {
+      const other = beads.filter(b => b.slot !== 1), ds = other.map(b => b.d || S.beadD).sort((a, b) => a - b);
+      const visits = new Map(); for (const b of other) { const k = b.layer + ':' + b.slot; visits.set(k, (visits.get(k) || 0) + 1); }
+      const per = [...visits.values()].sort((a, b) => a - b), med = a => a.length ? a[(a.length / 2) | 0] : 0;
+      const smallD = 5 * (S.nozzle || 0.4);                     // 0.4 → 2.0 mm, 0.6 → 3.0, 0.8 → 4.0
+      if (shape.kind === 'panel') { towerWanted = true; towerWhy = 'flat panel'; }
+      else if (other.length && med(ds) < smallD) { towerWanted = true; towerWhy = `small beads (${med(ds).toFixed(1)} mm)`; }
+      else if (other.length && med(per) < 6) { towerWanted = true; towerWhy = `few beads per colour change (${med(per)})`; }
+    }
+    if (useAms && towerWanted) {
+      let top = -1, perLayer = new Map();
+      for (const b of beads) if (b.slot !== 1) { top = Math.max(top, b.layer); if (!perLayer.has(b.layer)) perLayer.set(b.layer, new Set()); perLayer.get(b.layer).add(b.slot); }
+      const hasBands = (S.bands || []).some(bd => bd.z > 0);
+      if (hasBands) top = z.length - 1;
+      if (top >= 0) {
+        let mc = 1; for (const st of perLayer.values()) mc = Math.max(mc, st.size + 1); if (hasBands) mc += 1;
+        const primeVol = S.towerPrime || 30;                     // mm³ laid on the tower after each change
+        const side = Math.min(32, Math.max(16, Math.sqrt(mc * primeVol / h) + 3 * lw));
+        const tBrim = 3, half = side / 2 + tBrim * lw, gap = 10;
+        // part footprint on the bed (rotated), with brim and bead reach
+        const T0 = perimTable(z[0]), off = (shape.kind === 'panel' ? (S.brim | 0) * lw : 0) + S.stepOut + 3;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let m = 0; m < 360; m++) { const q = perimAt(T0, m / 360), [bx, by] = rot(cx + q[0] + q[2] * off, cy + q[1] + q[3] * off); x0 = Math.min(x0, bx); x1 = Math.max(x1, bx); y0 = Math.min(y0, by); y1 = Math.max(y1, by); }
+        const seamB = rot(cx + perimAt(T0, 0)[0], cy + perimAt(T0, 0)[1]);
+        const pref = pr.kind === 'a1' ? -1 : (seamB[0] < (x0 + x1) / 2 ? -1 : 1);   // A1 wipes at the left; else go to the seam side
+        const ok = (tx, ty) => tx - half > 6 && tx + half < pr.bed[0] - 6 && ty - half > 6 && ty + half < pr.bed[1] - 6;
+        const yMid = Math.min(pr.bed[1] - 6 - half, Math.max(6 + half, (y0 + y1) / 2));
+        const xMid = Math.min(pr.bed[0] - 6 - half, Math.max(6 + half, (x0 + x1) / 2));
+        const cands = [[pref, 0], [-pref, 0], [0, 1], [0, -1]].map(([sx, sy]) => sx ? [sx > 0 ? x1 + gap + half : x0 - gap - half, yMid] : [xMid, sy > 0 ? y1 + gap + half : y0 - gap - half]);
+        const pick = cands.find(([tx, ty]) => ok(tx, ty));
+        if (pick) tower = { x: pick[0], y: pick[1], side, half, top, primeVol, mc, tBrim, partBox: [x0, y0, x1, y1], e0: 0, t0: 0 };
+        else W('warn', 'No room on the bed for a prime tower beside this part, so it was left out: expect ooze marks at each colour change. Make the part smaller or turn the model.');
+      }
+    }
     const zTop = z[z.length - 1];
     const V = {
       t0: 0, bed: mat.bed, nozzle: mat.nozzle, nozzle_wait: Math.round(mat.nozzle * 0.75), nozzle_low: mat.nozzle - 20, nozzle_m50: mat.nozzle - 50,
       px0: 10, px1: Math.min(110, pr.bed[0] - 10), py: 5, bedy_back: pr.bed[1] - 10,
-      g29_x: Math.max(0, cx - footR0).toFixed(2), g29_y: Math.max(0, cy - footR0).toFixed(2),
-      g29_i: Math.min(pr.bed[0], footR0 * 2).toFixed(2), g29_j: Math.min(pr.bed[1], footR0 * 2).toFixed(2),
+      ...(() => { // bed-mesh area: the part, plus the prime tower when there is one
+        let a = Math.max(0, cx - footR0), b = Math.max(0, cy - footR0), c = Math.min(pr.bed[0], cx + footR0), d = Math.min(pr.bed[1], cy + footR0);
+        if (tower) { a = Math.max(0, Math.min(a, tower.x - tower.half - 2)); b = Math.max(0, Math.min(b, tower.y - tower.half - 2)); c = Math.min(pr.bed[0], Math.max(c, tower.x + tower.half + 2)); d = Math.min(pr.bed[1], Math.max(d, tower.y + tower.half + 2)); }
+        return { g29_x: a.toFixed(2), g29_y: b.toFixed(2), g29_i: (c - a).toFixed(2), g29_j: (d - b).toFixed(2) };
+      })(),
       park1: (prof && prof.park === 'p2s' ? Math.min(256, zTop + 80 - zTop / 2) : (zTop + 100 < 250 ? zTop + 100 : 250)).toFixed(2),
       park2: (prof && prof.park === 'p2s' ? Math.min(254, zTop + 78 - zTop / 2) : (zTop + 100 < 250 ? zTop + 98 : 248)).toFixed(2),
       max_layer_z: zTop.toFixed(2), z_plus04: (zTop + 0.4).toFixed(2), z_plus10: Math.min(pr.maxZ, zTop + 10).toFixed(2), z_park: Math.min(pr.maxZ, pr.builtin === 'p2s' ? zTop + 80 - zTop / 2 : zTop + 100).toFixed(2),
@@ -691,10 +743,7 @@ M84
     const prevFill = [];
 
     let slot = 1;
-    const amsReady = !!prof;                                   // a verified change sequence exists for this printer+nozzle
-    const amsTpl = S.beadColourMode === 'ams' && amsReady ? pr.kind : null;
-    const useAms = !!amsTpl && /^(PLA|PETG)/.test(mat.name);
-    let wallSlot = 1, curSlot = 1, swapsDone = 0, pendingPrime = false;
+    let wallSlot = 1, curSlot = 1, swapsDone = 0, pendingPrime = false, justChanged = false;
     const usedSlots = new Set([1]);
     const seqSlots = [1];
     const eBySlot = {}; let eMark = 0;
@@ -719,7 +768,9 @@ M84
       out.push(`M104 S${mat.nozzle} ; set nozzle temperature`);
       out.push('; filament start gcode');
       time += S.swapSec; swapsDone++; curSlot = next; usedSlots.add(next); seqSlots.push(next);
-      retracted = false; Y = pr.kind === 'p2s' ? 256 : 128; X = pr.kind === 'p2s' ? X : -48.2; Z = zl + 3; pendingPrime = true;
+      const exitB = pr.kind === 'p2s' ? [rot(X, Y)[0], 256] : [-48.2, 128];   // where the change sequence leaves the head (bed coords)
+      [X, Y] = unrot(exitB[0], exitB[1]); Z = zl + 3; forceXY = true;
+      retracted = false; pendingPrime = true; justChanged = true;
     }
     // inside the wall at the same angle: blobs from priming land inside the cup, not on the outside face
     const insetD = Math.max(lw * 1.6, (S.nozzle || 0.4) * 3 + lw); // keep the prime well inside the wall (more for big nozzles)
@@ -731,6 +782,61 @@ M84
       out.push('G1 E' + f3(Math.min(2, 0.8 + (S.nozzle || 0.4))) + ' F1800'); // smaller prime; big nozzles ooze enough already
       pendingPrime = false; retracted = false;
       move(x, y, zl, 0, 1800);
+    }
+    // zig-zag scan lines over a polygon (bed coords), returned as segments in print order
+    function scanSegs(poly, alpha, spacing) {
+      const ca = Math.cos(alpha), sa = Math.sin(alpha), R = poly.map(([x, y]) => [x * ca + y * sa, -x * sa + y * ca]);
+      const back = (Xr, Yr) => [Xr * ca - Yr * sa, Xr * sa + Yr * ca];
+      let ymin = Infinity, ymax = -Infinity; for (const [, y] of R) { ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
+      const segs = []; let flip = false;
+      for (let yy = ymin + spacing * 0.5; yy < ymax; yy += spacing) {
+        const xs = []; for (let i = 0; i < R.length; i++) { const a = R[i], b = R[(i + 1) % R.length]; if ((a[1] <= yy) !== (b[1] <= yy)) xs.push(a[0] + (b[0] - a[0]) * (yy - a[1]) / (b[1] - a[1])); }
+        if (xs.length < 2) continue; xs.sort((p, q) => p - q);
+        let x0 = xs[0], x1 = xs[xs.length - 1]; if (x1 - x0 < lw * 0.4) continue; if (flip) [x0, x1] = [x1, x0];
+        segs.push([back(x0, yy), back(x1, yy)]); flip = !flip;
+      }
+      return segs;
+    }
+    let tw = null;   // tower state for the current layer
+    const mvB = (bx, by, zz, e, F) => { const [ux, uy] = unrot(bx, by); move(ux, uy, zz, e, F); };
+    const squareB = (hs) => [[tower.x - hs, tower.y - hs], [tower.x + hs, tower.y - hs], [tower.x + hs, tower.y + hs], [tower.x - hs, tower.y + hs]];
+    // mode: 'change' (prime after a filament change), 'final' (last change of the layer: finish the layer), 'sparse' (no change on this layer)
+    function towerVisit(li, zl, hh, mode) {
+      if (!tower || li > tower.top) return false;
+      if (!tw || tw.li !== li) {
+        const dense = mode !== 'sparse' || li === 0, hs = tower.side / 2 - lw * 1.5;
+        tw = { li, perim: false, i: 0, visits: 0, dense, segs: scanSegs(squareB(hs).map(([x, y]) => [x - tower.x, y - tower.y]), (li % 2 ? -45 : 45) * Math.PI / 180, dense ? lw * 0.95 : 4.5).map(sg => sg.map(([x, y]) => [tower.x + x, tower.y + y])) };
+      }
+      if (mode === 'sparse' && tw.visits) return false;
+      const isFirst = li === 0, v = (isFirst ? S.firstSpeed : Math.min(S.wallSpeed * 1.6, mat.maxFlow * 0.8 / (lw * hh))) * 60;
+      const e0 = Etot, t0 = time;
+      const perim = [];
+      if (!tw.perim) { if (isFirst) for (let k = tower.tBrim; k >= 1; k--) perim.push(squareB(tower.side / 2 - lw / 2 + k * lw)); perim.push(squareB(tower.side / 2 - lw / 2)); }
+      const start = perim.length ? perim[0][0] : (tw.segs[tw.i] ? tw.segs[tw.i][0] : squareB(tower.side / 2 - lw / 2)[0]);
+      out.push('; FEATURE: Prime tower', `; LINE_WIDTH: ${f3(lw)}`);
+      if (justChanged) {   // straight from the change sequence: stay clear of the part, then drop onto the tower
+        const [hx, hy] = rot(X, Y);
+        if (pr.kind === 'p2s') mvB(start[0], hy, Z, 0, S.travelSpeed * 60);
+        mvB(start[0], start[1], Z, 0, S.travelSpeed * 60); mvB(start[0], start[1], zl, 0, 1200);
+        out.push('G1 E' + f3(pr.kind === 'p2s' ? Math.min(2, 0.8 + (S.nozzle || 0.4)) : 2.4) + ' F1800');   // re-prime here, on the tower
+        justChanged = false; pendingPrime = false; retracted = false;
+      } else {             // from the wall: wipe inward, lift clear of the part, go over
+        if (!retracted && !deretractDue) wipeIn(Z);
+        retract(); const zt = Math.max(Z, zl) + 0.6;
+        move(X, Y, zt, 0, 1200); mvB(start[0], start[1], zt, 0, S.travelSpeed * 60); mvB(start[0], start[1], zl, 0, 1200); unretract(true);
+      }
+      for (const loop of perim) { mvB(loop[0][0], loop[0][1], zl, 0, v); for (let k = 1; k <= 4; k++) { const p = loop[k % 4], [hx, hy] = rot(X, Y); mvB(p[0], p[1], zl, eFor(Math.hypot(p[0] - hx, p[1] - hy), lw, hh), v); } }
+      tw.perim = true;
+      const budget = mode === 'change' ? tower.primeVol : Infinity; let vol = 0;
+      while (tw.i < tw.segs.length && vol < budget) {
+        const [a, b] = tw.segs[tw.i++], [hx, hy] = rot(X, Y);
+        if (Math.hypot(a[0] - hx, a[1] - hy) > 0.01) mvB(a[0], a[1], zl, tw.dense && Math.hypot(a[0] - hx, a[1] - hy) < lw * 3 ? eFor(Math.hypot(a[0] - hx, a[1] - hy), lw, hh) : 0, v);
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]); mvB(b[0], b[1], zl, eFor(L, lw, hh), v); vol += lw * hh * L;
+      }
+      // wipe: run on along the tower with the filament pulled back, so nothing strings off to the part
+      retract(); { const [hx, hy] = rot(X, Y), c = squareB(tower.side / 2 - lw * 2); const q = c.reduce((m, p) => Math.hypot(p[0] - hx, p[1] - hy) > Math.hypot(m[0] - hx, m[1] - hy) ? p : m, c[0]); const d = Math.hypot(q[0] - hx, q[1] - hy) || 1, k = Math.min(1, 4 / d); mvB(hx + (q[0] - hx) * k, hy + (q[1] - hy) * k, zl, 0, 6000); }
+      tw.visits++; tower.e0 += Etot - e0; tower.t0 += time - t0;
+      return true;
     }
     function approachWall(x, y, zl) { // start of a wall loop after a travel: unretract inside the wall, then step out onto it
       const L = Math.hypot(x - X, y - Y);
@@ -835,7 +941,8 @@ M84
       }
       let bi = 0;
       const p0 = wallPt(0);
-      if (pendingPrime) returnTo(p0[0], p0[1], p0[4]); else if (spiral && !firstSpiral && Math.hypot(p0[0] - X, p0[1] - Y) < 2 && !retracted) { /* spiral continues */ } else approachWall(p0[0], p0[1], p0[4]);
+      if (pendingPrime && tower && li <= tower.top) { towerVisit(li, zl, hh, 'change'); approachWall(p0[0], p0[1], p0[4]); }
+      else if (pendingPrime) returnTo(p0[0], p0[1], p0[4]); else if (spiral && !firstSpiral && Math.hypot(p0[0] - X, p0[1] - Y) < 2 && !retracted) { /* spiral continues */ } else approachWall(p0[0], p0[1], p0[4]);
       for (let k = 1; k <= N; k++) {
         const u = k / N;
         // beads lying before this point
@@ -876,15 +983,16 @@ M84
         const slots = [...new Set(later.map(b => b.slot))].sort((a, b) => a - b);
         for (const sl of slots) {
           toolchange(sl, zl);
+          const viaTower = towerVisit(li, zl, hh, 'change');
           const grp = later.filter(b => b.slot === sl);
           grp.forEach((b, gi) => {
             const w = wallPt(b.u);
-            if (gi === 0) returnTo(w[0], w[1], w[4]); else hop(w[0], w[1], w[4]);
+            if (gi === 0 && !viaTower) returnTo(w[0], w[1], w[4]); else hop(w[0], w[1], w[4]);
             doBead(b, w, w[4]);
           });
         }
-        if (li < z.length - 1) toolchange(wallSlot, zl);
-      }
+        if (li < z.length - 1) { toolchange(wallSlot, zl); towerVisit(li, zl, hh, 'final'); }
+      } else if (tower && li <= tower.top) towerVisit(li, zl, hh, 'sparse');
       // minimum layer time
       const lt = time - tLayer0;
       if (lt < S.minLayerTime && !isBottom && (S.seamMode === 'aligned' || li === 0)) { const p = S.minLayerTime - lt; out.push(`G4 P${Math.round(p * 1000)} ; min layer time`); time += p; }
@@ -944,19 +1052,21 @@ M84
         else if (S.beadColourMode === 'ams' && !useAms) W('bad', `${mat.name} can't be swapped through the AMS here. Use PLA or PETG for multi-colour beads.`);
         else if (S.beadColourMode === 'ams') {
           const purge = (swapsDone * flushVol / 1000 * mat.density).toFixed(0), extra = (swapsDone * S.swapSec / 60).toFixed(0);
-          if (swapsDone > 12) W('warn', `AMS here means ${swapsDone} filament changes (one nozzle, so each is a cut-and-flush): about ${purge} g of purge and +${extra} min, and a prime mark at each return. For a scattered design like this, "Beads in wall filament" prints clean raised beads with no changes. Use AMS mainly for a few colour bands.`);
+          if (swapsDone > 12) W('warn', `AMS here means ${swapsDone} filament changes (one nozzle, so each is a cut-and-flush): about ${purge} g of purge and +${extra} min${tower ? '' : ', and a prime mark at each return'}. For a scattered design like this, "Beads in wall filament" prints clean raised beads with no changes. Use AMS mainly for a few colour bands.`);
           else W('info', `AMS: ${swapsDone} filament changes across ${mcLayers} layers, about ${purge} g of purge and +${extra} min. Load slot 1 (wall) in AMS slot 1, then slots 2–4 in AMS slots 2–4.`);
         }
         else W('info', `This pattern uses ${distinct.size + 1} colours. Printed with AMS swaps it would need about ${swaps} swaps across ${mcLayers} layers (~${(swaps * flushVol / 1000 * mat.density).toFixed(0)} g purge, +${(swaps * S.swapSec / 60).toFixed(0)} min on a ${st0.toFixed(0)} g part). Beads are exported in the wall filament.`);
       }
     }
 
+    if (useAms && !tower && towerMode === 'auto' && beads.some(b => b.slot !== 1)) W('info', 'Prime tower: off (Auto). Big, plentiful beads on a round part hide the change ooze, and the spiral wall stays unbroken. Set it to On in 6 · Colour if you see marks.');
+    if (tower) W('info', `Prime tower${towerWhy ? ' (Auto: ' + towerWhy + ')' : ''} ${tower.side.toFixed(0)}×${tower.side.toFixed(0)} mm ${tower.x < tower.partBox[0] ? 'left of' : tower.x > tower.partBox[2] ? 'right of' : tower.y > tower.partBox[3] ? 'behind' : 'in front of'} the part, ${z[tower.top].toFixed(0)} mm tall: after each colour change the nozzle primes and wipes there, not on the model (+${(tower.e0 * FIL_A / 1000 * mat.density).toFixed(0)} g, +${(tower.t0 / 60).toFixed(0)} min).`);
     const grams = Etot * FIL_A / 1000 * mat.density;
     const gcode = out.join('\n') + '\n';
     return {
       gcode, warnings,
-      stats: { layers: z.length, beads: beads.length, mcLayers, swapsDone, slotsUsed: [...usedSlots].sort(), seqSlots, firstLayerSec: firstLayerSec, gramsBySlot, metresBySlot: Object.fromEntries(Object.entries(eBySlot).map(([k, v]) => [k, v / 1000])), minutes: time / 60, grams, metres: Etot / 1000, nWaves, ptsPerLoop: N, height: z[z.length - 1], width: footR * 2 - 6, swaps, ms: Date.now() - t0, beadsAround: Math.floor(TAU * Rmid / S.pitchH), rowsUp: Math.floor((layers.topZ - layers.wallStartZ) / S.pitchV) },
-      preview: { rings: prevRings, beads: prevBeads, fill: prevFill, N },
+      stats: { layers: z.length, beads: beads.length, mcLayers, swapsDone, slotsUsed: [...usedSlots].sort(), seqSlots, firstLayerSec: firstLayerSec, gramsBySlot, metresBySlot: Object.fromEntries(Object.entries(eBySlot).map(([k, v]) => [k, v / 1000])), minutes: time / 60, grams, metres: Etot / 1000, nWaves, ptsPerLoop: N, height: z[z.length - 1], width: footR * 2 - 6, swaps, tower: tower ? { x: tower.x, y: tower.y, side: tower.side, top: z[tower.top], grams: tower.e0 * FIL_A / 1000 * mat.density, minutes: tower.t0 / 60 } : null, ms: Date.now() - t0, beadsAround: Math.floor(TAU * Rmid / S.pitchH), rowsUp: Math.floor((layers.topZ - layers.wallStartZ) / S.pitchV) },
+      preview: { rings: prevRings, beads: prevBeads, fill: prevFill, N, tower: tower ? { x: tower.x - cx, y: tower.y - cy, side: tower.side, h: z[tower.top] } : null },
     };
   }
 
@@ -1445,7 +1555,7 @@ const DEF = {
   place: { scale: 100, scaleBeads: true, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
   bead: { beadD: 2.4, beadFlow: 1, beadRate: 2, dwell: 0.4, stepOut: 0.9, beadZ: 0, beadLift: 1, beadVisible: 0.25, beadH: 2, sizeMin: 1.2, sizeMax: 1.9, calibration: false, calib: { dMin: 1.2, dMax: 3.0, dwMin: 0, dwMax: 1.2 } },
-  colour: { beadMode: 'single', slots: clone(FLAG_SLOTS), bands: [] },
+  colour: { beadMode: 'single', tower: 'auto', slots: clone(FLAG_SLOTS), bands: [] },
   print: { printer: 'p2s', format: '3mf', nozzle: 0.4, layerH: 0.25, firstLayerH: 0.25, lineWidth: 0.5, flow: 1, bottomLayers: 4, wallSpeed: 25, firstSpeed: 15, travelSpeed: 150, minLayerTime: 8, purgeG: 0.5, flushVol: 450, swapSec: 45 },
   material: { key: 'pla', ...E.MATERIALS.pla, nozzle: 220, bed: 55 },
 };
@@ -1625,9 +1735,12 @@ function seg(host, get, set) {
   btns.forEach(b => b.onclick = () => { set(b.dataset.v); paint(); });
   paint(); return paint;
 }
+const towerHint = () => { $('towerHint').textContent = { auto: 'Auto: on for flat panels and for small or sparse beads, where change ooze would show; off for cups with big beads (like the strawberry), which keep the unbroken spiral.', on: 'Always on with AMS. Adds a little time and plastic, and one wall break per layer while the tower is built.', off: 'No tower: the nozzle primes inside the wall after each change. Fine for cups with big, plentiful beads.' }[S.colour.tower || 'auto']; };
+const paintTower = seg('towerSeg', () => S.colour.tower || 'auto', v => { S.colour.tower = v; towerHint(); changed(); });
 const paintBeadMode = seg('beadMode', () => S.colour.beadMode, v => { S.colour.beadMode = v; beadModeHint(); changed(); });
 function beadModeHint() {
   const el = $('beadModeHint'), ams = S.colour.beadMode === 'ams';
+  $('amsFields').hidden = !ams;
   const okAms = !!E.profile(S.print.printer, S.print.nozzle);
   el.className = ams && !okAms ? 'hint lv-warn' : 'hint';
   el.textContent = ams
@@ -2026,6 +2139,8 @@ function buildPreview(res) {
   // base disc
   const r0 = pv.rings[0]; let rr = 0; for (let k = 0; k < N; k++) rr += Math.hypot(r0[k * 3], r0[k * 3 + 1]); rr /= N;
   const disc = new THREE.Mesh(new THREE.CircleGeometry(rr, 96), new THREE.MeshStandardMaterial({ color: S.colour.slots[0].hex, roughness: 0.7 })); disc.position.z = 0.02; group.add(disc);
+  // prime tower (AMS)
+  if (pv.tower) { const t = pv.tower, tm = new THREE.Mesh(new THREE.BoxGeometry(t.side, t.side, t.h), new THREE.MeshStandardMaterial({ color: '#9a9a9a', roughness: 0.8, transparent: true, opacity: 0.55 })); tm.position.set(t.x, t.y, t.h / 2); group.add(tm); }
   // beads
   const nb = pv.beads.length / 5;
   if (nb) {
@@ -2073,7 +2188,7 @@ function cfg() {
     modelRotZ: S.model.rotZ || 0,
     pattern: (P => ({ cols: P.cols, rows: P.rows, data: Uint8Array.from(P.data), size: isSized(P) ? Float32Array.from(P.size) : null, stagger: !!P.stagger }))(scaledPattern()),
     ...S.place, ...S.bead, calib: S.bead.calib,
-    ...(k => k === 1 ? {} : { pitchH: S.place.pitchH * k, pitchV: S.place.pitchV * k, beadD: S.bead.beadD * k, sizeMin: S.bead.sizeMin * k, sizeMax: S.bead.sizeMax * k, stepOut: S.bead.stepOut * k })(zoomK()), jobName: S.name, beadColourMode: S.colour.beadMode,
+    ...(k => k === 1 ? {} : { pitchH: S.place.pitchH * k, pitchV: S.place.pitchV * k, beadD: S.bead.beadD * k, sizeMin: S.bead.sizeMin * k, sizeMax: S.bead.sizeMax * k, stepOut: S.bead.stepOut * k })(zoomK()), jobName: S.name, beadColourMode: S.colour.beadMode, primeTower: S.colour.tower || 'auto',
     bands: S.colour.bands.map(b => ({ z: b.z, slot: b.slot, label: S.colour.slots[b.slot - 1].name })),
     startGcode: g.start || null, endGcode: g.end || null,
   };
@@ -2202,7 +2317,7 @@ function initControls() {
   syncAll(); renderSlots(); renderBands(); renderPresets(); calibTable(); loadGcodeText();
   if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
   renderNozzles(); applyProfileTemps(true);
-  paintBeadMode(); beadModeHint(); $('printerSel').value = S.print.printer; $('fmtSel').value = S.print.format || '3mf'; fmtHint(); $('matSel').value = S.material.key;
+  paintBeadMode(); beadModeHint(); paintTower(); towerHint(); $('printerSel').value = S.print.printer; $('fmtSel').value = S.print.format || '3mf'; fmtHint(); $('matSel').value = S.material.key;
   $('calibChk').checked = S.bead.calibration; $('calibBox').hidden = !S.bead.calibration;
   if (!E.PRINTERS[S.print.printer]) S.print.printer = 'p2s';
   if (S.model.src === 'stl' && !stlTris) S.model.src = 'cup';
