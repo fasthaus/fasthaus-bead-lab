@@ -335,13 +335,19 @@ M84
     const H = o.height, a = o.width / 2, yf = o.thickness / 2;
     const footH = Math.max(0, o.footH || 0), extra = Math.max(0, (o.footDepth || o.thickness) - o.thickness);
     const ybAt = z => yf + (footH > 0 && z < footH ? extra * (1 - z / footH) : 0); // back face distance from centre
+    const rr = Math.min(yf, a * 0.5);                     // corner radius: ends are full semicircles above the foot
     return {
-      kind: 'panel', H, a, yf, footH,
-      radius(theta, z) { // ray from centre to the rectangle x∈[-a,a], y∈[-yb,+yf]
+      kind: 'panel', H, a, yf, footH, flat: a - rr,
+      radius(theta, z) { // ray from centre to a rounded rectangle x∈[-a,a], y∈[-yb,+yf], corner radius rr
         const c = Math.cos(theta), s = Math.sin(theta), yb = ybAt(z);
         const tx = Math.abs(c) < 1e-9 ? Infinity : (c > 0 ? a : -a) / c;
         const ty = Math.abs(s) < 1e-9 ? Infinity : (s > 0 ? yf : -yb) / s;
-        return Math.min(tx, ty);
+        const t0 = Math.min(tx, ty), px = t0 * c, py = t0 * s, cxo = a - rr, top = yf - rr, bot = -yb + rr;
+        if (Math.abs(px) > cxo + 1e-9 && (py > top + 1e-9 || py < bot - 1e-9)) {
+          const ox = Math.sign(px) * cxo, oy = py > top ? top : bot, dO = c * ox + s * oy, disc = dO * dO - (ox * ox + oy * oy - rr * rr);
+          if (disc > 0) return dO + Math.sqrt(disc);
+        }
+        return t0;
       },
       meanRadius(z) { let s = 0; for (let i = 0; i < 48; i++) s += this.radius(i / 48 * TAU, z); return s / 48; },
       // map a front-face X (−a..a) to the angle and outward normal used for a bead
@@ -489,7 +495,7 @@ M84
           const v = data[j * cols + col]; if (!v) continue;
           const cc = c - (cols - 1) / 2 + (P.stagger && j % 2 ? (S.mirror ? -0.5 : 0.5) : 0);
           let th, nx, ny;
-          if (panel) { const x = cc * S.pitchH; if (Math.abs(x) > shape.a - 1e-6) continue; th = shape.faceAngle(x); const nn = shape.normal(); nx = nn[0]; ny = nn[1]; }
+          if (panel) { const x = cc * S.pitchH; if (Math.abs(x) > shape.flat - 1e-6) continue; th = shape.faceAngle(x); const nn = shape.normal(); nx = nn[0]; ny = nn[1]; }
           else { th = ((th0 + cc * S.pitchH / rLoc) % TAU + TAU) % TAU; }
           let d = S.beadD, dwell = S.dwell;
           if (sized) { // varied sizes: 0..1 → smallest..largest bead; smaller beads pause for less time
@@ -552,8 +558,40 @@ M84
     const Rmax = Math.max(shape.meanRadius(z[0]), shape.meanRadius(z[(z.length / 2) | 0]), shape.meanRadius(z[z.length - 1]));
     const Rmid = shape.meanRadius(z[(z.length / 2) | 0]);
     const lambda = Math.max(S.waveLength, lw * 1.5);
-    const nWaves = Math.max(8, Math.round(TAU * Rmid / lambda));
-    const N = Math.max(360, Math.ceil(TAU * Rmax / (lambda / S.ptsPerWave)));
+    // the wall is walked by distance along its real outline (not by angle round the centre), so the weave is even on any
+    // shape — on a round cup the two are the same; on a flat panel or an odd STL this keeps waves evenly spaced and pushed
+    // straight in and out of the face
+    const seam0 = (S.seamAngle || 0) * Math.PI / 180, PF = 4096;
+    function perimTable(zz) {
+      const th = new Float64Array(PF + 1), px = new Float64Array(PF + 1), py = new Float64Array(PF + 1), s = new Float64Array(PF + 1);
+      for (let j = 0; j <= PF; j++) { const tt = seam0 + j / PF * TAU, r = shape.radius(tt, zz); th[j] = tt; px[j] = r * Math.cos(tt); py[j] = r * Math.sin(tt); if (j) s[j] = s[j - 1] + Math.hypot(px[j] - px[j - 1], py[j] - py[j - 1]); }
+      const nx = new Float64Array(PF + 1), ny = new Float64Array(PF + 1);
+      for (let j = 0; j <= PF; j++) { // outward normal of the CCW outline, from a tangent measured over ~0.6 mm either side
+        let a = j, b = j, la = 0, lb = 0;
+        while (la < 0.6 && la < s[PF] / 4) { const a2 = (a - 1 + PF) % PF; la += Math.hypot(px[a] - px[a2], py[a] - py[a2]); a = a2; if (a === j) break; }
+        while (lb < 0.6 && lb < s[PF] / 4) { const b2 = (b + 1) % PF; lb += Math.hypot(px[b2] - px[b], py[b2] - py[b]); b = b2; if (b === j) break; }
+        const tx = px[b] - px[a], ty = py[b] - py[a], l = Math.hypot(tx, ty) || 1; nx[j] = ty / l; ny[j] = -tx / l;
+      }
+      return { th, px, py, s, nx, ny, L: s[PF] };
+    }
+    // point at fraction u (0..1) of the outline length: [x, y, nx, ny] relative to the centre
+    function perimAt(T, u) {
+      const target = Math.min(Math.max(u, 0), 1) * T.L; let lo = 0, hi = PF;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T.s[m] <= target) lo = m; else hi = m; }
+      const seg = T.s[hi] - T.s[lo], f = seg > 1e-12 ? (target - T.s[lo]) / seg : 0;
+      let nx = T.nx[lo] + (T.nx[hi] - T.nx[lo]) * f, ny = T.ny[lo] + (T.ny[hi] - T.ny[lo]) * f; const nl = Math.hypot(nx, ny) || 1;
+      return [T.px[lo] + (T.px[hi] - T.px[lo]) * f, T.py[lo] + (T.py[hi] - T.py[lo]) * f, nx / nl, ny / nl];
+    }
+    // angle round the centre → fraction of outline length (beads are placed by angle)
+    function thetaToU(T, theta) {
+      const rel = ((theta - seam0) % TAU + TAU) % TAU / TAU * PF, j = Math.min(PF - 1, Math.floor(rel)), f = rel - j;
+      return (T.s[j] + (T.s[j + 1] - T.s[j]) * f) / T.L;
+    }
+    const zMid = z[(z.length / 2) | 0], tMid = perimTable(zMid);
+    const Lmax = Math.max(perimTable(z[0]).L, tMid.L, perimTable(z[z.length - 1]).L);
+    const nWaves = Math.max(8, Math.round(tMid.L / lambda));
+    const N = Math.max(360, Math.ceil(Lmax / (lambda / S.ptsPerWave)));
+    let curTab = tMid;
 
     // beads
     const beads = S.calibration ? calibrationBeads(shape, S, layers) : (S.pattern ? placeBeads(shape, S.pattern, S, layers) : []);
@@ -685,7 +723,7 @@ M84
     }
     // inside the wall at the same angle: blobs from priming land inside the cup, not on the outside face
     const insetD = Math.max(lw * 1.6, (S.nozzle || 0.4) * 3 + lw); // keep the prime well inside the wall (more for big nozzles)
-    const inner = (x, y, d) => { const a = Math.atan2(y - cy, x - cx), r = Math.hypot(x - cx, y - cy); return [cx + (r - d) * Math.cos(a), cy + (r - d) * Math.sin(a)]; };
+    const inner = (x, y, d) => { const q = perimAt(curTab, thetaToU(curTab, Math.atan2(y - cy, x - cx))); return [x - q[2] * d, y - q[3] * d]; };
     function returnTo(x, y, zl) { // after a change: travel over, drop inside the wall, prime there, slide onto the wall
       const [ix, iy] = inner(x, y, insetD);
       move(ix, iy, Z, 0, S.travelSpeed * 60);
@@ -738,7 +776,8 @@ M84
     if (shape.kind === 'panel' && (S.brim | 0) > 0) {
       out.push('; FEATURE: Brim');
       for (let k = (S.brim | 0); k >= 1; k--) {
-        const pts = shape.outline(z[0], k * lw).map(p => [p[0] + cx, p[1] + cy]);
+        const T0 = perimTable(z[0]), ML = Math.max(240, Math.ceil(T0.L / 0.8)), off = lw / 2 + (k - 1) * lw * 0.95;
+        const pts = []; for (let m = 0; m < ML; m++) { const q = perimAt(T0, m / ML); pts.push([cx + q[0] + q[2] * off, cy + q[1] + q[3] * off]); }
         travel(pts[0][0], pts[0][1], z[0]);
         for (let i = 1; i <= pts.length; i++) { const p = pts[i % pts.length]; move(p[0], p[1], z[0], eFor(Math.hypot(p[0] - X, p[1] - Y), lw, h1), (S.firstSpeed || 15) * 60); }
       }
@@ -766,7 +805,8 @@ M84
       const A = zn.type === 'smooth' ? 0 : (zn.type === 'ribs' ? (zn.amp ?? S.waveAmp) : S.waveAmp);
       const nW = zn.type === 'ribs' ? Math.max(8, Math.round(nWaves * (lambda / (zn.len || lambda * 3)))) : nWaves;
       const phase = zn.type === 'ribs' ? li * (zn.shift ?? 0.15) * TAU : li * S.waveShift * TAU;
-      const seam = (S.seamAngle || 0) * Math.PI / 180;
+      const seam = seam0;
+      curTab = perimTable(zl);
       // spiral wall: above the base the wall climbs continuously through each loop (like vase mode), so there is no seam.
       const spiral = S.seamMode !== 'aligned' && !isBottom && li > 0;
       const firstSpiral = spiral && li === nBottom;             // first spiral loop: flow ramps up from nothing over the flat layer below
@@ -776,13 +816,13 @@ M84
       out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
       // wall loop points
       const ring = new Float32Array(N * 3);
-      const wallPt = (u) => {
-        const th = seam + u * TAU, zz = zAt(u);
-        const r = shape.radius(th, zz);
-        const rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phAt(u)));
-        return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), th, rc, zz];
+      const wallAt = (u, zz, ph) => { // centreline of the wall: half a line in from the outline, waved in and out along the normal
+        const q = perimAt(curTab, u), off = lw / 2 + A - A * Math.sin(nW * u * TAU + ph);
+        const x = q[0] - q[2] * off, y = q[1] - q[3] * off;
+        return [cx + x, cy + y, Math.atan2(q[3], q[2]), Math.hypot(x, y), zz];
       };
-      const allB = (beadsByLayer.get(li) || []).map(b => ({ ...b, u: (((b.theta - seam) % TAU) + TAU) % TAU / TAU })).sort((a, b) => a.u - b.u);
+      const wallPt = (u) => wallAt(u, zAt(u), phAt(u));
+      const allB = (beadsByLayer.get(li) || []).map(b => ({ ...b, u: thetaToU(curTab, b.theta) })).sort((a, b) => a.u - b.u);
       const inlineSlot = useAms ? wallSlot : null;
       const lb = useAms ? allB.filter(b => b.slot === inlineSlot) : allB;
       const later = useAms ? allB.filter(b => b.slot !== inlineSlot) : [];
@@ -814,21 +854,21 @@ M84
       // top of a spiral wall: one level lap at full height with the flow easing off, so the rim is flat
       if (spiral && li === z.length - 1) {
         out.push('; spiral finish: level rim lap');
-        for (let k = 1; k <= N; k++) { const u = k / N, th = seam + u * TAU, r = shape.radius(th, zl), rc = Math.max(lw, r - lw / 2 - A + A * Math.sin(nW * u * TAU + phAt(1)));
-          const x = cx + rc * Math.cos(th), y = cy + rc * Math.sin(th); move(x, y, zl, eFor(Math.hypot(x - X, y - Y), lw, hh) * (1 - u), vLoop * 60); }
+        for (let k = 1; k <= N; k++) { const u = k / N, p = wallAt(u, zl, phAt(1));
+          move(p[0], p[1], zl, eFor(Math.hypot(p[0] - X, p[1] - Y), lw, hh) * (1 - u), vLoop * 60); }
       }
       prevRings.push(ring);
 
       // bottom fill: one outline loop tucked under the wall, then rectilinear zig-zag (angle alternates each layer)
       if (isBottom) {
         out.push('; FEATURE: Bottom surface', `; LINE_WIDTH: ${f3(lw)}`);
-        const M = 220, inset0 = lw / 2 + 2 * A + lw * 0.9, speed = (isFirst ? S.firstSpeed : S.wallSpeed * 1.5) * 60;
-        const ring = (ins) => { const p = []; for (let m = 0; m < M; m++) { const th = seam + m / M * TAU, rr = Math.max(0.2, shape.radius(th, zl) - ins); p.push([cx + rr * Math.cos(th), cy + rr * Math.sin(th)]); } return p; };
+        const M = Math.max(220, Math.ceil(curTab.L / 0.8)), inset0 = lw / 2 + 2 * A + lw * 0.9, speed = (isFirst ? S.firstSpeed : S.wallSpeed * 1.5) * 60;
+        const ring = (ins) => { const p = []; for (let m = 0; m < M; m++) { const q = perimAt(curTab, m / M); p.push([cx + q[0] - q[2] * ins, cy + q[1] - q[3] * ins]); } return p; };
         const edge = ring(inset0);
         travel(edge[0][0], edge[0][1], zl);
         for (let m = 1; m <= M; m++) { const p = edge[m % M], L = Math.hypot(p[0] - X, p[1] - Y); move(p[0], p[1], zl, eFor(L, lw, hh), speed); }
         rectFill(ring(inset0 + lw * 0.85), (li % 2 ? -45 : 45) * Math.PI / 180, lw * 0.95, zl, speed, hh);
-        if (li === 0 || li === nBottom - 1) prevFill.push({ z: zl, r: shape.radius(seam, zl) - inset0 });
+        if (li === 0 || li === nBottom - 1) prevFill.push({ z: zl, r: Math.hypot(perimAt(curTab, 0)[0], perimAt(curTab, 0)[1]) - inset0 });
         retract();
       }
       // other-colour beads: one AMS change per colour, then back to the wall filament
