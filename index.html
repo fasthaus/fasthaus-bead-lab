@@ -1599,7 +1599,8 @@ function beadModeHint() {
 const paintModel = seg('modelSrc', () => S.model.src, v => { S.model.src = v; $('cupFields').hidden = v !== 'cup'; $('panelBox').hidden = v !== 'panel'; $('stlBox').hidden = v !== 'stl'; if (v === 'panel') enterPanel(); if (v === 'stl' && !stlTris) $('stlInfo').textContent = 'Choose an STL to texture. Until then the cup generator is shown.'; changed(); });
 // panel mode: plain flat wall, one repeat, pattern centred up the plate
 function enterPanel() {
-  S.wall = Object.assign(clone(S.wall), { waveAmp: 0, ribsH: 0, smoothTop: 0, spiral: true });
+  const pz = NOZZLE_PRESETS[S.print.nozzle] || { wall: { waveAmp: 0.35, waveLength: 1.6 } };
+  S.wall = Object.assign(clone(S.wall), { waveAmp: pz.wall.waveAmp, waveLength: pz.wall.waveLength, ribsH: 0, smoothTop: 0, spiral: true }); // woven front by default; set waveAmp 0 in section 4 for a plain face
   S.place.repeat = 1; S.place.patternZ = S.model.pHeight / 2; fitSpacing();
 }
 
