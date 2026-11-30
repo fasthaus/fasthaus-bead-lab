@@ -602,6 +602,29 @@ M84
       else move(x, y, zz, 0, S.travelSpeed * 60);
     }
 
+    // rectilinear (zig-zag) solid fill of a convex-ish cross-section polygon, clipped to its real outline — clean for cups and flat panels alike
+    function rectFill(poly, alpha, spacing, zl, speed, hh) {
+      const ca = Math.cos(alpha), sa = Math.sin(alpha);
+      const R = poly.map(([x, y]) => [x * ca + y * sa, -x * sa + y * ca]); // rotate by -alpha so scan lines are horizontal
+      const back = (Xr, Yr) => [Xr * ca - Yr * sa, Xr * sa + Yr * ca];
+      let ymin = Infinity, ymax = -Infinity; for (const [, y] of R) { if (y < ymin) ymin = y; if (y > ymax) ymax = y; }
+      const n = R.length; let flip = false, first = true;
+      for (let yy = ymin + spacing * 0.5; yy < ymax; yy += spacing) {
+        const xs = [];
+        for (let i = 0; i < n; i++) { const a = R[i], b = R[(i + 1) % n]; if ((a[1] <= yy) !== (b[1] <= yy)) xs.push(a[0] + (b[0] - a[0]) * (yy - a[1]) / (b[1] - a[1])); }
+        if (xs.length < 2) continue; xs.sort((p, q) => p - q);
+        for (let s = 0; s + 1 < xs.length; s += 2) {
+          let x0 = xs[s], x1 = xs[s + 1]; if (x1 - x0 < lw * 0.4) continue;
+          if (flip) { const tmp = x0; x0 = x1; x1 = tmp; }
+          const p0 = back(x0, yy), p1 = back(x1, yy);
+          if (first || Math.hypot(p0[0] - X, p0[1] - Y) > spacing * 2.5) travel(p0[0], p0[1], zl); else move(p0[0], p0[1], zl, 0, speed);
+          move(p1[0], p1[1], zl, eFor(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), lw, hh), speed);
+          first = false;
+        }
+        flip = !flip;
+      }
+    }
+
     const footR0 = Math.max(...Array.from({ length: 36 }, (_, i) => shape.radius(i / 36 * TAU, z[0]))) + S.stepOut;
     const zTop = z[z.length - 1];
     const V = {
@@ -794,23 +817,17 @@ M84
       }
       prevRings.push(ring);
 
-      // bottom fill: concentric loops inward
+      // bottom fill: one outline loop tucked under the wall, then rectilinear zig-zag (angle alternates each layer)
       if (isBottom) {
         out.push('; FEATURE: Bottom surface', `; LINE_WIDTH: ${f3(lw)}`);
-        const base = (th) => shape.radius(th, zl) - lw / 2 - 2 * A - lw * 0.9;
-        const M = 180;
-        for (let k = 0; ; k++) {
-          const off = k * lw * 0.95;
-          const rr0 = base(seam) - off; if (rr0 < lw * 0.8) break;
-          const fill = [];
-          for (let m = 0; m <= M; m++) {
-            const th = seam + m / M * TAU, rr = Math.max(0.1, base(th) - off);
-            fill.push(cx + rr * Math.cos(th), cy + rr * Math.sin(th));
-          }
-          travel(fill[0], fill[1], zl);
-          for (let m = 1; m <= M; m++) { const L = Math.hypot(fill[m * 2] - X, fill[m * 2 + 1] - Y); move(fill[m * 2], fill[m * 2 + 1], zl, eFor(L, lw, hh), (isFirst ? S.firstSpeed : S.wallSpeed * 1.5) * 60); }
-          if (li === 0 || li === nBottom - 1) prevFill.push({ z: zl, r: rr0 });
-        }
+        const M = 220, inset0 = lw / 2 + 2 * A + lw * 0.9, speed = (isFirst ? S.firstSpeed : S.wallSpeed * 1.5) * 60;
+        const ring = (ins) => { const p = []; for (let m = 0; m < M; m++) { const th = seam + m / M * TAU, rr = Math.max(0.2, shape.radius(th, zl) - ins); p.push([cx + rr * Math.cos(th), cy + rr * Math.sin(th)]); } return p; };
+        const edge = ring(inset0);
+        travel(edge[0][0], edge[0][1], zl);
+        for (let m = 1; m <= M; m++) { const p = edge[m % M], L = Math.hypot(p[0] - X, p[1] - Y); move(p[0], p[1], zl, eFor(L, lw, hh), speed); }
+        rectFill(ring(inset0 + lw * 0.85), (li % 2 ? -45 : 45) * Math.PI / 180, lw * 0.95, zl, speed, hh);
+        if (li === 0 || li === nBottom - 1) prevFill.push({ z: zl, r: shape.radius(seam, zl) - inset0 });
+        retract();
       }
       // other-colour beads: one AMS change per colour, then back to the wall filament
       if (later.length) {
