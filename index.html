@@ -575,6 +575,8 @@ M84
 
     // ---- G-code writer ----
     const cx = pr.bed[0] / 2, cy = pr.bed[1] / 2;
+    const rotZ = ((S.modelRotZ || 0) % 360) * Math.PI / 180, rC = Math.cos(rotZ), rS = Math.sin(rotZ);
+    const rot = (x, y) => rotZ ? [cx + (x - cx) * rC - (y - cy) * rS, cy + (x - cx) * rS + (y - cy) * rC] : [x, y];
     const out = [];
     let X = 0, Y = 0, Z = 0, Etot = 0, time = 0, dist = 0, retracted = false;
     const f3 = v => (Math.round(v * 1000) / 1000).toString();
@@ -582,8 +584,8 @@ M84
     function move(x, y, zz, e, F) {
       const dx = x - X, dy = y - Y, dz = zz - Z, L = Math.hypot(dx, dy, dz);
       let line = 'G1';
-      if (Math.abs(dx) > 1e-4) line += ' X' + f3(x);
-      if (Math.abs(dy) > 1e-4) line += ' Y' + f3(y);
+      if (rotZ) { if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) { const [rx, ry] = rot(x, y); line += ' X' + f3(rx) + ' Y' + f3(ry); } }
+      else { if (Math.abs(dx) > 1e-4) line += ' X' + f3(x); if (Math.abs(dy) > 1e-4) line += ' Y' + f3(y); }
       if (Math.abs(dz) > 1e-5) line += ' Z' + f3(zz);
       if (e && deretractDue) { line += ' E' + (Math.round((e + deretractDue) * 100000) / 100000); Etot += e; deretractDue = 0; }
       else if (e) { line += ' E' + (Math.round(e * 100000) / 100000); Etot += e; }
@@ -716,7 +718,7 @@ M84
       const refill = deretractDue; deretractDue = 0;              // a pending un-retract goes into the bead's own push, not a blob on the wall
       out.push('; FEATURE: Overhang wall', `; LINE_WIDTH: ${f3(b.d)}`);
       if (S.stepOut > 0.05 && share > 0) {
-        out.push(`G1 X${f3(bx)} Y${f3(by)} Z${f3(bz)} E${Math.round((eB * share + refill) * 100000) / 100000} F${Math.round(fB)} ; bead out`);
+        { const [rbx, rby] = rot(bx, by); out.push(`G1 X${f3(rbx)} Y${f3(rby)} Z${f3(bz)} E${Math.round((eB * share + refill) * 100000) / 100000} F${Math.round(fB)} ; bead out`); }
         Etot += eB * share; time += eB * share / (fB / 60); X = bx; Y = by; Z = bz;
       } else { move(bx, by, bz, 0, 1800); if (refill) out.push('G1 E' + refill + ' F2400'); }
       const eRest = eB * (1 - (S.stepOut > 0.05 ? share : 0));
@@ -728,7 +730,7 @@ M84
       move(w[0], w[1], zl, 0, 1200);
       unretract();
       out.push('; FEATURE: Outer wall', `; LINE_WIDTH: ${f3(lw)}`);
-      prevBeads.push(bx - cx, by - cy, zl - b.d * 0.3, b.d, b.slot);
+      { const [rbx, rby] = rot(bx, by); prevBeads.push(rbx - cx, rby - cy, zl - b.d * 0.3, b.d, b.slot); }
     }
     const fanOnLayer = 2;
     let layerTimeSum = 0, firstLayerSec = 0;
@@ -807,7 +809,7 @@ M84
         const p = wallPt(u);
         const L = Math.hypot(p[0] - X, p[1] - Y);
         move(p[0], p[1], p[4], eFor(L, lw, hh) * (firstSpiral ? u : 1), vLoop * 60);
-        ring[(k - 1) * 3] = p[0] - cx; ring[(k - 1) * 3 + 1] = p[1] - cy; ring[(k - 1) * 3 + 2] = p[4];
+        { const [rpx, rpy] = rot(p[0], p[1]); ring[(k - 1) * 3] = rpx - cx; ring[(k - 1) * 3 + 1] = rpy - cy; ring[(k - 1) * 3 + 2] = p[4]; }
       }
       // top of a spiral wall: one level lap at full height with the flow easing off, so the rim is flat
       if (spiral && li === z.length - 1) {
@@ -1398,7 +1400,7 @@ const isSized = p => !!(p && p.size && p.size.length === p.data.length);
 // ---------- state ----------
 const DEF = {
   name: 'uae-flag-cup',
-  model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', stlHeight: 80, pWidth: 124, pHeight: 172, pThick: 5, pFootDepth: 26, pFootH: 34, brim: 6 },
+  model: { src: 'cup', dBottom: 70, dTop: 72, height: 70, bulge: 0, orient: 'z', rotZ: 0, stlHeight: 80, pWidth: 124, pHeight: 172, pThick: 5, pFootDepth: 26, pFootH: 34, brim: 6 },
   pattern: toPat(SAMPLES['UAE flag']),
   place: { scale: 100, scaleBeads: true, pitchH: 3, pitchV: 3, patternZ: 38, patternAngle: 0, repeat: 3, mirror: false },
   wall: { waveAmp: 0.35, waveLength: 1.6, waveShift: 0.5, ptsPerWave: 6, seamAngle: 180, ribsH: 6, ribsAmp: 0.45, ribsLen: 4, smoothTop: 0, spiral: true },
@@ -1460,6 +1462,7 @@ fields('placeFields', [
   { p: 'place.scaleBeads', l: 'Scale beads and spacing with the design', type: 'chk' },
   { p: 'place.patternZ', l: 'Pattern centre height', u: 'mm', min: 0, max: 250, st: 0.5 },
   { p: 'place.patternAngle', l: 'Pattern angle', u: '°', min: 0, max: 359, st: 1 },
+  { p: 'model.rotZ', l: 'Rotate model on bed (Z)', u: '°', min: 0, max: 270, st: 90 },
   { p: 'place.repeat', l: 'Repeat around', u: '×', min: 1, max: 12, st: 1 },
   { p: 'place.pitchH', l: 'Bead spacing across', u: 'mm', min: 1.5, max: 8, st: 0.1 },
   { p: 'place.pitchV', l: 'Bead spacing up', u: 'mm', min: 1.5, max: 8, st: 0.1 },
@@ -2026,6 +2029,7 @@ function cfg() {
     purgeG: S.print.purgeG, flushVol: S.print.flushVol || 450, swapSec: S.print.swapSec || 45, slotHex: S.colour.slots.map(x => x.hex),
     waveAmp: S.wall.waveAmp, waveLength: S.wall.waveLength, waveShift: S.wall.waveShift, ptsPerWave: S.wall.ptsPerWave, seamAngle: S.wall.seamAngle, seamMode: S.wall.spiral === false ? 'aligned' : 'spiral', zones,
     brim: S.model.src === 'panel' ? (S.model.brim | 0) : 0,
+    modelRotZ: S.model.rotZ || 0,
     pattern: (P => ({ cols: P.cols, rows: P.rows, data: Uint8Array.from(P.data), size: isSized(P) ? Float32Array.from(P.size) : null, stagger: !!P.stagger }))(scaledPattern()),
     ...S.place, ...S.bead, calib: S.bead.calib,
     ...(k => k === 1 ? {} : { pitchH: S.place.pitchH * k, pitchV: S.place.pitchV * k, beadD: S.bead.beadD * k, sizeMin: S.bead.sizeMin * k, sizeMax: S.bead.sizeMax * k, stepOut: S.bead.stepOut * k })(zoomK()), jobName: S.name, beadColourMode: S.colour.beadMode,
